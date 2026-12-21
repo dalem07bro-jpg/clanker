@@ -99,7 +99,7 @@ export class Actor {
     // Treffer-Blitz
     if (this.flashT > 0) {
       this.flashT = Math.max(0, this.flashT - dt * 5);
-      for (const m of this.flashMats) m.emissive.copy(this.flashColor).multiplyScalar(this.flashT * 1.6);
+      for (const m of this.flashMats) m.emissive.copy(this.flashColor).multiplyScalar(this.flashT * 0.8);
     }
     // Ring
     if (this.ringMode) {

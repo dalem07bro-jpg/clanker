@@ -4,13 +4,13 @@ import { S, teamPower, heroCurrentStats } from './state.js';
 // PvP-Arena: Ligen, Trophäen und Gegner-Trupps anderer Clanker-Bosse.
 
 export const LEAGUES = [
-  { name: 'Schrott-Liga', min: 0, color: '#c08a5a', icon: '🔩', reward: { coins: 0 } },
-  { name: 'Bronze', min: 150, color: '#e0915a', icon: '🥉', reward: { coins: 300, gems: 20 } },
-  { name: 'Silber', min: 400, color: '#cfd6e6', icon: '🥈', reward: { coins: 600, gems: 40, chest: 'gold' } },
-  { name: 'Gold', min: 800, color: '#ffc83d', icon: '🥇', reward: { coins: 1000, gems: 60, chest: 'gold' } },
-  { name: 'Platin', min: 1300, color: '#6fe7ff', icon: '💠', reward: { coins: 1500, gems: 100, chest: 'legend' } },
-  { name: 'Diamant', min: 1900, color: '#b47cff', icon: '💎', reward: { coins: 2500, gems: 150, chest: 'legend' } },
-  { name: 'Legende', min: 2600, color: '#ff5a8a', icon: '👑', reward: { coins: 4000, gems: 250, chest: 'legend' } },
+  { name: 'Schrott-Liga', min: 0, color: '#c08a5a', icon: 'bolthead', reward: { coins: 0 } },
+  { name: 'Bronze', min: 150, color: '#e0915a', icon: 'bronze', reward: { coins: 300, gems: 20 } },
+  { name: 'Silber', min: 400, color: '#cfd6e6', icon: 'silver', reward: { coins: 600, gems: 40, chest: 'gold' } },
+  { name: 'Gold', min: 800, color: '#ffc83d', icon: 'goldmedal', reward: { coins: 1000, gems: 60, chest: 'gold' } },
+  { name: 'Platin', min: 1300, color: '#6fe7ff', icon: 'platin', reward: { coins: 1500, gems: 100, chest: 'legend' } },
+  { name: 'Diamant', min: 1900, color: '#b47cff', icon: 'diamond', reward: { coins: 2500, gems: 150, chest: 'legend' } },
+  { name: 'Legende', min: 2600, color: '#ff5a8a', icon: 'crown', reward: { coins: 4000, gems: 250, chest: 'legend' } },
 ];
 
 export function leagueOf(trophies) {

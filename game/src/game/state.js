@@ -20,9 +20,11 @@ function fresh() {
     arena: { trophies: 0, best: 0, wins: 0, losses: 0, streak: 0, claimed: [] },
     daily: { last: '', streak: 0 },
     chests: { wood: 1, gold: 0, legend: 0 },
-    settings: { sound: true, music: true },
+    settings: { sound: true, music: true, timing: true, speed: 1 },
+    tower: { best: 0, runs: 0 },
+    missions: { day: '', list: [], bonus: false },
     seen: {},
-    stats: { battles: 0, wins: 0, sheep: 0 },
+    stats: { battles: 0, wins: 0, sheep: 0, perfect: 0, maxCombo: 0 },
   };
   for (const id of HERO_ORDER) {
     s.heroes[id] = { unlocked: STARTER_HEROES.includes(id), level: 1, xp: 0, weapon: null, armor: null };
@@ -44,7 +46,7 @@ export function load() {
       const data = JSON.parse(raw);
       if (data && data.v === 2) {
         const base = fresh();
-        S = { ...base, ...data, arena: { ...base.arena, ...data.arena }, settings: { ...base.settings, ...data.settings }, chests: { ...base.chests, ...data.chests } };
+        S = { ...base, ...data, arena: { ...base.arena, ...data.arena }, settings: { ...base.settings, ...data.settings }, chests: { ...base.chests, ...data.chests }, tower: { ...base.tower, ...data.tower }, missions: { ...base.missions, ...data.missions }, stats: { ...base.stats, ...data.stats }, seen: { ...data.seen } };
         for (const id of HERO_ORDER) S.heroes[id] = { ...base.heroes[id], ...S.heroes[id] };
       }
     }
@@ -231,6 +233,55 @@ export function dailyIndex() {
   const yKey = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
   if (S.daily.last === todayKey()) return (S.daily.streak - 1) % 7;
   return S.daily.last === yKey ? S.daily.streak % 7 : 0;
+}
+
+// ---------------------------------------------------------------- Missionen
+
+export const MISSIONS = {
+  win: { icon: 'trophy', text: n => `Gewinne ${n} Kämpfe`, goal: 3, reward: { coins: 150 } },
+  sheep: { icon: 'sheep', text: n => `Besiege ${n} Schafe`, goal: 15, reward: { coins: 180 } },
+  perfect: { icon: 'target', text: n => `Lande ${n} perfekte Treffer`, goal: 15, reward: { gems: 12 } },
+  block: { icon: 'shield', text: n => `Blocke ${n} Angriffe perfekt`, goal: 8, reward: { gems: 12 } },
+  combo: { icon: 'fire', text: n => `Schaffe eine ${n}er-Kombo`, goal: 10, reward: { coins: 200 }, max: true },
+  ult: { icon: 'bolt', text: n => `Zünde ${n} Turbo-Angriffe`, goal: 4, reward: { coins: 150 } },
+  tower: { icon: 'storm', text: n => `Erreiche Welle ${n} im Schafsturm`, goal: 5, reward: { gems: 15 }, max: true, from: 2 },
+  arena: { icon: 'swords', text: n => `Gewinne ${n} Arena-Kämpfe`, goal: 2, reward: { gems: 15 }, from: 3 },
+};
+
+export function missions() {
+  const M = S.missions;
+  if (M.day !== todayKey()) {
+    const pool = Object.keys(MISSIONS).filter(k => S.unlocked >= (MISSIONS[k].from || 0));
+    const list = [];
+    while (list.length < 3) list.push({ id: pool.splice(Math.floor(Math.random() * pool.length), 1)[0], prog: 0, claimed: false });
+    S.missions = { day: todayKey(), list, bonus: false };
+  }
+  return S.missions;
+}
+
+export function track(id, n = 1) {
+  const m = missions().list.find(x => x.id === id);
+  if (!m) return;
+  const def = MISSIONS[id];
+  m.prog = Math.min(def.goal, def.max ? Math.max(m.prog, n) : m.prog + n);
+}
+
+export function missionDone(m) { return m.prog >= MISSIONS[m.id].goal; }
+export function missionsOpen() { return missions().list.filter(m => missionDone(m) && !m.claimed).length; }
+
+// Holt die Belohnung ab. Nach der dritten Mission gibt es eine Holzkiste dazu.
+export function claimMission(i) {
+  const M = missions();
+  const m = M.list[i];
+  if (!m || m.claimed || !missionDone(m)) return null;
+  m.claimed = true;
+  const r = MISSIONS[m.id].reward;
+  S.coins += r.coins || 0;
+  S.gems += r.gems || 0;
+  let bonus = false;
+  if (!M.bonus && M.list.every(x => x.claimed)) { M.bonus = bonus = true; S.chests.wood++; }
+  save();
+  return { reward: r, bonus };
 }
 
 export { HEROES, upgradeCost, MAX_ITEM_LEVEL };

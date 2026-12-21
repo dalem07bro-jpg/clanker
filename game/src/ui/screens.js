@@ -17,6 +17,8 @@ import { LEVELS, CHAPTERS } from '../data/levels.js';
 import { RARITIES, CHESTS, upgradeCost, MAX_ITEM_LEVEL, itemName } from '../data/items.js';
 import * as G from '../game/state.js';
 import { LEAGUES, leagueOf, opponents, myUnits, duelUnits } from '../game/arena.js';
+import { BOOST_RARITY, TOWER_BGS, rollBoosts, towerWave, towerRewards } from '../game/tower.js';
+import { ic } from './icons.js';
 import { el, esc, fmt, countUp, modal, sleep } from './dom.js';
 
 const S = () => G.S;
@@ -103,13 +105,13 @@ function topbar({ back = null, title = '', trophies = false } = {}) {
     b.onclick = () => { sfx('click'); back(); };
     bar.appendChild(b);
   } else {
-    bar.appendChild(el('div', 'player-chip', `<span class="av">🤖</span>${esc(S().name)}`));
+    bar.appendChild(el('div', 'player-chip', `<span class="av">${ic('robot')}</span>${esc(S().name)}`));
   }
   if (title) bar.appendChild(el('h2', 'outline-text', esc(title))).style.fontSize = '26px';
   bar.appendChild(el('div', 'spacer'));
-  if (trophies) bar.appendChild(el('div', 'res trophy', `<span class="ic">🏆</span><span class="v-t">${fmt(S().arena.trophies)}</span>`));
-  const coins = el('div', 'res coins', `<span class="ic">🪙</span><span class="v-c">${fmt(S().coins)}</span>`);
-  const gems = el('div', 'res gems', `<span class="ic">💎</span><span class="v-g">${fmt(S().gems)}</span>`);
+  if (trophies) bar.appendChild(el('div', 'res trophy', `<span class="ic">${ic('trophy')}</span><span class="v-t">${fmt(S().arena.trophies)}</span>`));
+  const coins = el('div', 'res coins', `<span class="ic">${ic('coin')}</span><span class="v-c">${fmt(S().coins)}</span>`);
+  const gems = el('div', 'res gems', `<span class="ic">${ic('gem')}</span><span class="v-g">${fmt(S().gems)}</span>`);
   bar.append(coins, gems);
   let lc = S().coins, lg = S().gems;
   const off = G.onChange(() => {
@@ -173,14 +175,21 @@ export function showHub() {
   const lg = LEAGUES[leagueOf(S().arena.trophies)];
   const actions = el('div', 'hub-actions');
   actions.innerHTML = `
-    <button class="mode-card story"><h2>STORY</h2><p>Kapitel ${lv.chapter}: ${esc(CHAPTERS[lv.chapter - 1].name)}<br>Level ${lv.id} · ${G.totalStars()}/${LEVELS.length * 3} ★</p><span class="mc-ic">🗺️</span></button>
-    <button class="mode-card arena"><h2>ARENA</h2><p>PvP · ${lg.icon} ${esc(lg.name)}<br>🏆 ${fmt(S().arena.trophies)}</p><span class="mc-ic">⚔️</span></button>`;
+    <button class="mode-card story"><h2>STORY</h2><p>Kapitel ${lv.chapter}: ${esc(CHAPTERS[lv.chapter - 1].name)}<br>Level ${lv.id} · ${G.totalStars()}/${LEVELS.length * 3} ★</p><span class="mc-ic">${ic('map')}</span></button>
+    <button class="mode-card tower"><h2>SCHAFSTURM</h2><p>Endlose Wellen<br>${S().tower.best ? `Rekord: Welle ${S().tower.best}` : 'Wie weit kommst du?'}</p><span class="mc-ic">${ic('storm')}</span></button>
+    <button class="mode-card arena"><h2>ARENA</h2><p>PvP · ${ic(lg.icon)} ${esc(lg.name)}<br>${ic('trophy')} ${fmt(S().arena.trophies)}</p><span class="mc-ic">${ic('swords')}</span></button>`;
   actions.querySelector('.story').onclick = () => { sfx('select'); showMap(); };
   actions.querySelector('.arena').onclick = () => {
     sfx('select');
     if (S().unlocked < 3) { toastMsg('Die Arena öffnet nach Level 1-3!'); return; }
     showArena();
   };
+  actions.querySelector('.tower').onclick = () => {
+    sfx('select');
+    if (S().unlocked < 2) { toastMsg('Der Schafsturm öffnet nach Level 1-2!'); return; }
+    showTeamSelect({ tower: true });
+  };
+  if (S().unlocked < 2) actions.querySelector('.tower').insertAdjacentHTML('beforeend', '<span class="badge">ab 1-2</span>');
   if (S().unlocked < 3) actions.querySelector('.arena').insertAdjacentHTML('beforeend', '<span class="badge">ab 1-3</span>');
   root.appendChild(actions);
 
@@ -189,18 +198,19 @@ export function showHub() {
   const nav = el('div', 'bottom-nav');
   const chestsOwned = Object.values(S().chests).reduce((a, b) => a + b, 0);
   nav.innerHTML = `
-    <button class="nav-btn" data-n="heroes">🤖<span>Helden</span></button>
-    <button class="nav-btn" data-n="chests">🎁<span>Kisten</span>${chestsOwned ? `<i class="dot">${chestsOwned}</i>` : ''}</button>
-    <button class="nav-btn" data-n="daily">📅<span>Bonus</span>${G.dailyAvailable() ? '<i class="dot">!</i>' : ''}</button>
-    <button class="nav-btn" data-n="settings">⚙️<span>Optionen</span></button>`;
+    <button class="nav-btn" data-n="heroes">${ic('robot')}<span>Helden</span></button>
+    <button class="nav-btn" data-n="chests">${ic('chest')}<span>Kisten</span>${chestsOwned ? `<i class="dot">${chestsOwned}</i>` : ''}</button>
+    <button class="nav-btn" data-n="missions">${ic('list')}<span>Missionen</span>${G.missionsOpen() ? `<i class="dot">${G.missionsOpen()}</i>` : ''}</button>
+    <button class="nav-btn" data-n="daily">${ic('calendar')}<span>Bonus</span>${G.dailyAvailable() ? '<i class="dot">!</i>' : ''}</button>
+    <button class="nav-btn" data-n="settings">${ic('gear')}<span>Optionen</span></button>`;
   nav.onclick = e => {
     const b = e.target.closest('.nav-btn');
     if (!b) return;
     sfx('click');
-    ({ heroes: () => showHeroes(), chests: () => showChests(), daily: () => showDaily(), settings: () => showSettings() })[b.dataset.n]();
+    ({ heroes: () => showHeroes(), chests: () => showChests(), missions: () => showMissions(), daily: () => showDaily(), settings: () => showSettings() })[b.dataset.n]();
   };
   root.appendChild(nav);
-  if (window.innerHeight > window.innerWidth) root.appendChild(el('div', 'rotate-hint', '📱↻ Quer halten für die beste Ansicht'));
+  if (window.innerHeight > window.innerWidth) root.appendChild(el('div', 'rotate-hint', ic('phone') + ' Quer halten für die beste Ansicht'));
   UI().appendChild(root);
   wireTaps(st, root);
   if (G.dailyAvailable() && !S().seen.dailyAuto) { S().seen.dailyAuto = G.todayKey(); }
@@ -240,7 +250,7 @@ export function showMap() {
     const n = el('button', `node ${l.boss ? 'boss' : ''} ${locked ? 'locked' : ''} ${i === S().unlocked ? 'current' : ''}`);
     n.style.left = l.pos[0] + '%';
     n.style.top = l.pos[1] + '%';
-    n.innerHTML = `${locked ? '🔒' : l.boss ? '💀' : (i % 8) + 1}${!locked ? `<span class="stars">${starsHtml(G.levelStars(i))}</span>` : ''}`;
+    n.innerHTML = `${locked ? ic('lock') : l.boss ? ic('ram') : (i % 8) + 1}${!locked ? `<span class="stars">${starsHtml(G.levelStars(i))}</span>` : ''}`;
     n.onclick = () => {
       if (locked) { sfx('error'); toastMsg('Schließe zuerst die vorherigen Level ab!'); return; }
       sfx('select');
@@ -262,7 +272,7 @@ export function showMap() {
   if (!S().seen.prolog) {
     S().seen.prolog = 1;
     G.save();
-    const m = modal(`<h2>Schrottstadt in Gefahr!</h2><p class="sub" style="color:#ddd6f5;font-size:17px;line-height:1.4">Die Schafe aus dem Finsterwald haben den <b style="color:var(--gold)">Funkenkern</b> gestohlen, der Schrottstadt mit Energie versorgt.<br><br>Borin und Flint ziehen los, um ihn zurückzuholen. Quer durch die Wollwiesen, den Finsterwald und bis hinauf zur Schafsburg von <b style="color:#ff8a7a">Baron Bockwolle</b>.</p><div class="center"><button class="btn green">Auf geht's!</button></div>`, 'panel');
+    const m = modal(`<h2>Schrottstadt in Gefahr!</h2><p class="sub" style="color:#dcd6c6;font-size:17px;line-height:1.4">Die Schafe aus dem Finsterwald haben den <b style="color:var(--gold)">Funkenkern</b> gestohlen, der Schrottstadt mit Energie versorgt.<br><br>Borin und Flint ziehen los, um ihn zurückzuholen. Quer durch die Wollwiesen, den Finsterwald und bis hinauf zur Schafsburg von <b style="color:#ff8a7a">Baron Bockwolle</b>.</p><div class="center"><button class="btn green">Auf geht's!</button></div>`, 'panel');
     m.box.querySelector('.btn').onclick = () => { sfx('select'); m.close(); };
   }
 }
@@ -274,16 +284,16 @@ function levelPopup(l) {
     <div class="sub">${esc(CHAPTERS[l.chapter - 1].name)} · Gegner-Stufe ${l.enemyLevel} · ${l.waves.length} ${l.waves.length > 1 ? 'Wellen' : 'Welle'}</div>
     <div class="center">${starsHtml(G.levelStars(l.index))}</div>
     <div class="enemy-row">${types.map(t => `<div class="enemy-chip ${ENEMIES[t].boss ? 'boss' : ''}"><img src="${portrait('sheep:' + t)}" width="56" height="56" alt=""><b>${esc(ENEMIES[t].name)}</b></div>`).join('')}</div>
-    <div class="reward-row"><span class="reward">🪙 ${l.coins}</span><span class="reward">⭐ ${l.xp} EP</span>${!G.levelStars(l.index) ? `<span class="reward">💎 ${l.gems}</span>` : ''}${l.unlock && !S().heroes[l.unlock].unlocked ? `<span class="reward">🤖 ${HEROES[l.unlock].name}</span>` : ''}${l.boss && !G.levelStars(l.index) ? '<span class="reward">🎁 Goldkiste</span>' : ''}</div>
+    <div class="reward-row"><span class="reward">${ic('coin')} ${l.coins}</span><span class="reward">${ic('star')} ${l.xp} EP</span>${!G.levelStars(l.index) ? `<span class="reward">${ic('gem')} ${l.gems}</span>` : ''}${l.unlock && !S().heroes[l.unlock].unlocked ? `<span class="reward">${ic('robot')} ${HEROES[l.unlock].name}</span>` : ''}${l.boss && !G.levelStars(l.index) ? `<span class="reward">${ic('chest')} Goldkiste</span>` : ''}</div>
     <div class="center"><button class="btn green big">Los!</button></div>`, 'panel');
   m.box.querySelector('.btn').onclick = () => { sfx('select'); m.close(); showTeamSelect({ level: l }); };
 }
 
 // ---------------------------------------------------------------- Teamauswahl
 
-export function showTeamSelect({ level = null, opponent = null, duel = null }) {
+export function showTeamSelect({ level = null, opponent = null, duel = null, tower = false }) {
   clearUI();
-  const bg = level ? level.bg : 'arena';
+  const bg = level ? level.bg : tower ? TOWER_BGS[0] : 'arena';
   const st = new Stage(bg);
   setStage(st);
   const isDuel = !!duel;
@@ -297,25 +307,26 @@ export function showTeamSelect({ level = null, opponent = null, duel = null }) {
     st.clearActors();
     team.forEach((id, i) => {
       const a = new Actor(buildRobot(id), 'left', st.scene);
-      a.placeAt(-2.2 - i * 1.9, i % 2 ? -0.5 : 0.35);
+      a.placeAt(-2.2 - i * 2.0, i % 2 ? 0.9 : -1.15);
       st.actors.push(a);
     });
     let right = [];
     if (level) right = level.waves[0].map(t => buildSheep(t));
     else if (opponent) right = opponent.units.map(u => buildRobot(u.id));
+    else if (tower) right = ['wolle', 'gold', 'bock'].map(t => buildSheep(t));
     right.forEach((rig, i) => {
       const a = new Actor(rig, 'right', st.scene);
-      a.placeAt(2.4 + i * 1.9 * a.scale, i % 2 ? -0.5 : 0.35);
+      a.placeAt(2.4 + i * 1.95 * a.scale, i % 2 ? 0.9 : -1.15);
       st.actors.push(a);
     });
   };
   preview();
 
   const root = el('div', 'team-screen');
-  const back = () => (level ? showMap() : showArena());
+  const back = () => (level ? showMap() : tower ? showHub() : showArena());
   root.appendChild(topbar({ back }));
   const head = el('div', 'team-head');
-  head.innerHTML = `<h2 class="outline-text">${isDuel ? `Spieler ${duel.p}: Wähle dein Team` : level ? esc(level.id + ' · ' + level.name) : 'Gegen ' + esc(opponent.name)}</h2><div class="outline-text" style="font-size:15px">Wähle bis zu 3 Roboter${isDuel ? ` · alle auf Stufe ${duelLevel}` : ''}</div>`;
+  head.innerHTML = `<h2 class="outline-text">${isDuel ? `Spieler ${duel.p}: Wähle dein Team` : level ? esc(level.id + ' · ' + level.name) : tower ? 'Schafsturm' : 'Gegen ' + esc(opponent.name)}</h2><div class="outline-text" style="font-size:15px">${tower ? 'Nach jeder Welle wählst du eine Verstärkung. ' : ''}Wähle bis zu 3 Roboter${isDuel ? ` · alle auf Stufe ${duelLevel}` : ''}</div>`;
   root.appendChild(head);
   const foot = el('div', 'team-foot');
   root.appendChild(foot);
@@ -346,6 +357,7 @@ export function showTeamSelect({ level = null, opponent = null, duel = null }) {
       sfx('select');
       if (isDuel && duel.p === 1) return showTeamSelect({ duel: { p: 2, p1: [...team] } });
       if (isDuel) return startDuel(st, duel.p1, [...team], duelLevel);
+      if (tower) return startTower(st, [...team]);
       if (level) return startStory(st, level, [...team]);
       return startArena(st, opponent, [...team]);
     };
@@ -365,23 +377,31 @@ function battleShell(st, battleOpts) {
   let battle;
   const hud = new Hud(hudRoot, {
     onPause: () => {
-      const m = modal(`<h2>Pause</h2><div class="center" style="margin-top:14px;flex-direction:column;align-items:center"><button class="btn green resume">Weiterspielen</button><button class="btn red quit">Aufgeben</button></div>`, 'panel');
+      clock.paused = true;
+      const m = modal(`<h2>Pause</h2><div class="center" style="margin-top:14px;flex-direction:column;align-items:center"><button class="btn green resume">Weiterspielen</button><button class="btn red quit">Aufgeben</button></div>`, 'panel', () => { clock.paused = false; });
       m.box.querySelector('.resume').onclick = () => { sfx('click'); m.close(); };
       m.box.querySelector('.quit').onclick = () => { sfx('click'); m.close(); battle.flee(); };
     },
-    onSpeed: s => { fx.baseSpeed.v = s; clock.timeScale = s; },
+    speed: S().settings.speed,
+    onSpeed: s => { fx.baseSpeed.v = s; clock.timeScale = s; S().settings.speed = s; G.save(); },
   });
-  fx.baseSpeed.v = 1; clock.timeScale = 1;
+  fx.baseSpeed.v = S().settings.speed; clock.timeScale = S().settings.speed;
   battle = new Battle({ stage: st, hud, ...battleOpts });
   if (import.meta.env.DEV) window.__battle = battle;
   return { battle, hud };
 }
 
 async function startStory(st, level, team) {
+  // Ab und zu mischt sich ein Goldschaf unter die Gegner.
+  const waves = level.waves.map(w => [...w]);
+  if (level.index > 1 && Math.random() < 0.18) {
+    const w = waves.find(x => !x.some(t => ENEMIES[t].boss));
+    if (w) { if (w.length >= 3) w[w.length - 1] = 'gold'; else w.push('gold'); }
+  }
   const { battle, hud } = battleShell(st, {
     mode: 'story', level,
     left: myUnits(team),
-    waves: level.waves,
+    waves,
     enemyLevel: level.enemyLevel,
   });
   const res = await battle.run();
@@ -394,7 +414,8 @@ async function startStory(st, level, team) {
     const first = !G.levelStars(level.index);
     if (first && level.after) await battle.story(level.after);
     G.finishLevel(level.index, res.stars);
-    const coins = first ? level.coins : Math.round(level.coins * 0.6);
+    G.track('win');
+    const coins = (first ? level.coins : Math.round(level.coins * 0.6)) + res.bonusCoins;
     const gems = first ? level.gems : 0;
     S().coins += coins;
     S().gems += gems;
@@ -407,12 +428,12 @@ async function startStory(st, level, team) {
     if (first && level.unlock && G.unlockHero(level.unlock)) unlocked = level.unlock;
     G.save();
     hud.destroy();
-    await resultScreen({ win: true, stars: res.stars, coins, gems, xp, team, loot, unlocked, xpGain: level.xp,
+    await resultScreen({ win: true, stars: res.stars, maxCombo: res.maxCombo, coins, gems, xp, team, loot, unlocked, xpGain: level.xp,
       buttons: [
         ['Weiter', 'green', () => (level.index + 1 < LEVELS.length && !(unlocked) ? showMap() : showMap())],
         ['Nochmal', 'blue', () => showTeamSelect({ level })],
       ],
-      extra: level.index === LEVELS.length - 1 && first ? '<p style="font-size:18px">🎉 Du hast die Story geschafft! Der Funkenkern ist zurück in Schrottstadt.<br>Jetzt wartet die Arena!</p>' : '',
+      extra: level.index === LEVELS.length - 1 && first ? '<p style="font-size:18px">Du hast die Story geschafft! Der Funkenkern ist zurück in Schrottstadt.<br>Jetzt wartet die Arena!</p>' : '',
     });
   } else {
     G.save();
@@ -433,6 +454,7 @@ async function startArena(st, opp, team) {
   if (res.win) {
     delta = opp.win + Math.min(10, A.streak * 2);
     A.wins++; A.streak++;
+    G.track('win'); G.track('arena');
     coins = 60 + leagueOf(A.trophies) * 25;
     S().coins += coins;
     if (Math.random() < 0.25) { S().chests.wood++; }
@@ -459,10 +481,97 @@ async function startArena(st, opp, team) {
   G.save();
   hud.destroy();
   await resultScreen({
-    win: res.win, stars: res.win ? res.stars : 0, coins, xp, team, xpGain: 30 + leagueAfter * 10,
+    win: res.win, stars: res.win ? res.stars : 0, maxCombo: res.maxCombo, coins, xp, team, xpGain: 30 + leagueAfter * 10,
     trophies: { before, delta },
-    extra: leagueUp != null ? `<p style="font-size:20px">Aufstieg! ${LEAGUES[leagueUp].icon} <b style="color:${LEAGUES[leagueUp].color}">${LEAGUES[leagueUp].name}</b><br>Belohnung: ${LEAGUES[leagueUp].reward.coins} 🪙 · ${LEAGUES[leagueUp].reward.gems} 💎${LEAGUES[leagueUp].reward.chest ? ' · 🎁 ' + CHESTS[LEAGUES[leagueUp].reward.chest].name : ''}</p>` : '',
+    extra: leagueUp != null ? `<p style="font-size:20px">Aufstieg! ${ic(LEAGUES[leagueUp].icon)} <b style="color:${LEAGUES[leagueUp].color}">${LEAGUES[leagueUp].name}</b><br>Belohnung: ${LEAGUES[leagueUp].reward.coins} ${ic('coin')} · ${LEAGUES[leagueUp].reward.gems} ${ic('gem')}${LEAGUES[leagueUp].reward.chest ? ' · ' + ic('chest') + ' ' + CHESTS[LEAGUES[leagueUp].reward.chest].name : ''}</p>` : '',
     buttons: [['Weiter', 'green', showArena]],
+  });
+}
+
+// ---------------------------------------------------------------- Schafsturm
+
+async function startTower(st, team) {
+  // Startet etwas unter der eigenen Stufe und wird dann schnell schwerer.
+  const avg = team.reduce((a, id) => a + S().heroes[id].level, 0) / team.length;
+  const base = Math.max(1, avg * 0.85) - (3 - team.length);
+  const { battle, hud } = battleShell(st, {
+    mode: 'tower',
+    left: myUnits(team),
+    waveFn: i => towerWave(i + 1, base),
+    onWave: async (n, b) => {
+      G.track('tower', n);
+      G.save();
+      await pickBoost(b, n);
+      // Alle fünf Wellen wechselt die Umgebung.
+      if (n % 5 === 0 && !b.fled) {
+        fx.screenFlash('#fff', 500, 1);
+        st.setBackground(TOWER_BGS[(n / 5) % TOWER_BGS.length]);
+      }
+    },
+  });
+  const res = await battle.run();
+  fx.baseSpeed.v = 1; clock.timeScale = 1;
+  const T = S().tower;
+  const before = T.best;
+  const rw = towerRewards(res.waves, before, battle.mods.coin || 0);
+  const coins = rw.coins + res.bonusCoins;
+  T.runs++;
+  T.best = Math.max(T.best, res.waves);
+  S().stats.battles++;
+  S().stats.sheep += res.kills;
+  S().coins += coins;
+  S().gems += rw.gems;
+  if (rw.chest) S().chests[rw.chest]++;
+  const xp = {};
+  if (rw.xp) for (const id of team) xp[id] = { before: { ...S().heroes[id] }, ups: G.addHeroXp(id, rw.xp) };
+  G.save();
+  hud.destroy();
+  const record = res.waves > before;
+  const picked = Object.entries(battle.boosts);
+  await resultScreen({
+    win: res.waves > 0, title: record ? 'NEUER REKORD!' : `${res.waves} ${res.waves === 1 ? 'Welle' : 'Wellen'}`, maxCombo: res.maxCombo,
+    coins, gems: rw.gems, xp, team, xpGain: rw.xp, loot: rw.chest ? [rw.chest] : [],
+    extra: `<p style="font-size:18px;margin:6px 0">${record ? `${res.waves} ${res.waves === 1 ? 'Welle' : 'Wellen'} geschafft` : `Dein Rekord: Welle ${T.best}`} · ${(n => `${n} ${n === 1 ? 'Verstärkung' : 'Verstärkungen'}`)(picked.reduce((a, [, n]) => a + n, 0))} · ${res.kills} Schafe</p>`,
+    buttons: [['Nochmal', 'green', () => showTeamSelect({ tower: true })], ['Zurück', 'gray', showHub]],
+  });
+}
+
+// Drei Karten zur Wahl. Der Kampf wartet so lange.
+function pickBoost(battle, wave) {
+  const list = rollBoosts(battle);
+  return new Promise(resolve => {
+    const ov = el('div', 'boost-pick');
+    ov.innerHTML = `<h2 class="outline-text">Welle ${wave} geschafft!</h2><div class="outline-text">Wähle eine Verstärkung</div>
+      <div class="boost-cards">${list.map((b, i) => {
+        const R_ = BOOST_RARITY[b.r];
+        const have = battle.boosts[b.id] || 0;
+        return `<button class="boost-card r${b.r}" data-i="${i}" style="--rc:${R_.color};animation-delay:${i * 0.09}s"><small>${R_.name}</small><span class="bi">${ic(b.icon)}</span><b>${esc(b.name)}</b><p>${esc(b.desc)}</p>${have ? `<i>Stufe ${have + 1}</i>` : ''}</button>`;
+      }).join('')}</div>
+      <button class="btn small gray bank">Aufhören und Belohnung mitnehmen</button>`;
+    UI().appendChild(ov);
+    const done = () => { ov.classList.add('bye'); setTimeout(() => ov.remove(), 220); resolve(); };
+    let used = false;
+    // Kurze Sperre, damit Kampf-Tipper nicht aus Versehen eine Karte wählen.
+    const ready = performance.now() + 450;
+    ov.querySelectorAll('.boost-card').forEach(c => c.onclick = async () => {
+      if (used || performance.now() < ready) return;
+      used = true;
+      const b = list[+c.dataset.i];
+      battle.boosts[b.id] = (battle.boosts[b.id] || 0) + 1;
+      c.classList.add('picked');
+      sfx(b.r === 2 ? 'legendary' : 'buff');
+      await sleep(320);
+      done();
+      b.apply(battle);
+      for (const u of battle.side('left')) fx.magicBurst(u.actor.point(0.5), BOOST_RARITY[b.r].color, 12);
+    });
+    ov.querySelector('.bank').onclick = () => {
+      if (used || performance.now() < ready) return;
+      used = true;
+      sfx('coin');
+      battle.flee();
+      done();
+    };
   });
 }
 
@@ -475,21 +584,22 @@ async function startDuel(st, p1, p2, level) {
   await resultScreen({ win: true, title: res.win ? 'Spieler 1 gewinnt!' : 'Spieler 2 gewinnt!', stars: 0, team: [], buttons: [['Revanche', 'green', () => showTeamSelect({ duel: { p: 1 } })], ['Zurück', 'gray', showArena]] });
 }
 
-function resultScreen({ win, stars = 0, coins = 0, gems = 0, xp = {}, team = [], loot = [], unlocked = null, buttons = [], tip = '', trophies = null, extra = '', title = null, xpGain = 0 }) {
+function resultScreen({ win, stars = 0, coins = 0, gems = 0, xp = {}, team = [], loot = [], unlocked = null, buttons = [], tip = '', trophies = null, extra = '', title = null, xpGain = 0, maxCombo = 0 }) {
   return new Promise(resolve => {
     const r = el('div', 'result ' + (win ? 'win' : 'lose'));
     r.innerHTML = `<div class="result-box panel">
       <h1>${esc(title || (win ? 'SIEG!' : 'NIEDERLAGE'))}</h1>
       ${win && stars ? `<div class="big-stars">${[0, 1, 2].map(i => `<span class="big-star" data-i="${i}">★</span>`).join('')}</div>` : ''}
-      ${trophies ? `<div class="reward-row"><span class="reward" style="font-size:26px">🏆 <span class="tro">${fmt(trophies.before)}</span> <span style="color:${trophies.delta >= 0 ? 'var(--green)' : 'var(--red)'}">${trophies.delta >= 0 ? '+' : ''}${trophies.delta}</span></span></div>` : ''}
-      ${coins || gems ? `<div class="reward-row">${coins ? `<span class="reward">🪙 <span class="cv">0</span></span>` : ''}${gems ? `<span class="reward">💎 ${gems}</span>` : ''}</div>` : ''}
+      ${trophies ? `<div class="reward-row"><span class="reward" style="font-size:26px">${ic('trophy')} <span class="tro">${fmt(trophies.before)}</span> <span style="color:${trophies.delta >= 0 ? 'var(--green)' : 'var(--red)'}">${trophies.delta >= 0 ? '+' : ''}${trophies.delta}</span></span></div>` : ''}
+      ${coins || gems ? `<div class="reward-row">${coins ? `<span class="reward">${ic('coin')} <span class="cv">0</span></span>` : ''}${gems ? `<span class="reward">${ic('gem')} ${gems}</span>` : ''}</div>` : ''}
       ${team.length && Object.keys(xp).length ? `<div class="xp-list">${team.map(id => {
         const h = S().heroes[id];
         const x = xp[id];
         return `<div class="xp-item"><img src="${portrait(id)}" width="56" height="56" alt=""><div class="nm">${esc(HEROES[id].name)} <small>St. ${h.level}</small></div><div class="xp-bar"><div style="width:${x ? (x.before.xp / xpForLevel(x.before.level)) * 100 : 0}%" data-to="${(h.xp / xpForLevel(h.level)) * 100}"></div></div>${x?.ups.length ? '<div class="lvup">STUFE AUF!</div>' : `<small>+${xpGain} EP</small>`}</div>`;
       }).join('')}</div>` : ''}
-      ${loot.length ? `<div class="loot-row">${loot.map(c => `<span class="reward">🎁 ${CHESTS[c].name}</span>`).join('')}</div>` : ''}
+      ${loot.length ? `<div class="loot-row">${loot.map(c => `<span class="reward">${ic('chest')} ${CHESTS[c].name}</span>`).join('')}</div>` : ''}
       ${unlocked ? `<div class="reward-row"><span class="reward" style="font-size:20px;background:${HEROES[unlocked].color}"><img src="${portrait(unlocked)}" width="48" height="48" alt=""> ${esc(HEROES[unlocked].name)} ist dabei!</span></div>` : ''}
+      ${maxCombo >= 3 ? `<div class="best-combo">${ic('fire')} Beste Kombo: <b>${maxCombo}×</b></div>` : ''}
       ${extra}
       ${tip ? `<p style="color:var(--muted)">${esc(tip)}</p>` : ''}
       <div class="center btns"></div>
@@ -547,7 +657,7 @@ export function showHeroes(selId = null) {
   const render = () => {
     tabs.innerHTML = ids.map(id => {
       const H = HEROES[id], h = S().heroes[id];
-      return `<button class="hero-tab ${id === sel ? 'sel' : ''} ${h.unlocked ? '' : 'locked'}" data-id="${id}" style="--hc:${H.color}"><img src="${portrait(id)}" alt="">${h.unlocked ? '' : '<span class="lk">🔒</span>'}</button>`;
+      return `<button class="hero-tab ${id === sel ? 'sel' : ''} ${h.unlocked ? '' : 'locked'}" data-id="${id}" style="--hc:${H.color}"><img src="${portrait(id)}" alt="">${h.unlocked ? '' : `<span class="lk">${ic('lock')}</span>`}</button>`;
     }).join('');
     tabs.querySelectorAll('.hero-tab').forEach(t => t.onclick = () => {
       sfx('click');
@@ -567,12 +677,12 @@ export function showHeroes(selId = null) {
       <div class="hp-title"><h2>${esc(H.name)}</h2><span>${esc(H.role)} · Stufe ${h.level}</span></div>
       <div class="xp-bar" style="height:12px"><div style="width:${(h.xp / need) * 100}%"></div></div>
       <small style="color:var(--muted)">${h.level >= 30 ? 'Maximalstufe' : `${fmt(h.xp)} / ${fmt(need)} EP`}</small>
-      <div class="stat-row"><div class="stat"><small>Leben</small><b>❤️ ${fmt(stt.hp)}</b></div><div class="stat"><small>Angriff</small><b>⚔️ ${fmt(stt.atk)}</b></div><div class="stat"><small>Stärke</small><b>💪 ${fmt(G.heroPower(sel))}</b></div></div>
-      <div class="center"><button class="btn small blue train" ${h.level >= 30 || S().coins < trainCost ? 'disabled' : ''}>Trainieren +1 Stufe <span class="cost">🪙 ${fmt(trainCost)}</span></button></div>
-      <p style="color:#ddd6f5;font-size:14px;margin:8px 0">${esc(H.bio)}</p>
-      <div class="ability"><span class="ai">${H.attack.icon}</span><div><b>${esc(H.attack.name)}</b><p>${esc(H.attack.desc)}</p></div></div>
-      <div class="ability"><span class="ai">${H.support.icon}</span><div><b>${esc(H.support.name)}</b><p>${esc(H.support.desc)}</p></div></div>
-      <div class="ability ult"><span class="ai">⚡</span><div><b>${esc(H.ult.name)}</b> <small style="color:#ff8af0">Turbo</small><p>${esc(H.ult.desc)}</p></div></div>
+      <div class="stat-row"><div class="stat"><small>Leben</small><b>${ic('heart')} ${fmt(stt.hp)}</b></div><div class="stat"><small>Angriff</small><b>${ic('swords')} ${fmt(stt.atk)}</b></div><div class="stat"><small>Stärke</small><b>${ic('power')} ${fmt(G.heroPower(sel))}</b></div></div>
+      <div class="center"><button class="btn small blue train" ${h.level >= 30 || S().coins < trainCost ? 'disabled' : ''}>Trainieren +1 Stufe <span class="cost">${ic('coin')} ${fmt(trainCost)}</span></button></div>
+      <p style="color:#dcd6c6;font-size:14px;margin:8px 0">${esc(H.bio)}</p>
+      <div class="ability"><span class="ai">${ic(H.attack.icon)}</span><div><b>${esc(H.attack.name)}</b><p>${esc(H.attack.desc)}</p></div></div>
+      <div class="ability"><span class="ai">${ic(H.support.icon)}</span><div><b>${esc(H.support.name)}</b><p>${esc(H.support.desc)}</p></div></div>
+      <div class="ability ult"><span class="ai">${ic('bolt')}</span><div><b>${esc(H.ult.name)}</b> <small style="color:var(--gold)">Turbo</small><p>${esc(H.ult.desc)}</p></div></div>
       <div class="section-title">Ausrüstung</div>
       <div class="gear-row">${gear.map(it => itemHtml(it, true)).join('')}</div>
       <div class="section-title">Inventar (${inv.length})</div>
@@ -604,11 +714,11 @@ function itemHtml(it, equipped) {
   const cost = upgradeCost(it);
   return `<div class="item ${equipped ? 'equipped' : ''} ${R_.id}" style="--rc:${R_.color}">
     <span class="ilv">${it.level ? '+' + it.level : ''}</span>
-    <div class="ir">${it.slot === 'weapon' ? '⚔️ Waffe' : '🛡️ Panzer'} · ${R_.name}</div>
+    <div class="ir">${it.slot === 'weapon' ? ic('swords') + ' Waffe' : ic('shield') + ' Panzer'} · ${R_.name}</div>
     <div class="in">${esc(itemName(it))}</div>
     <div class="ib">+${bonus}% ${it.slot === 'weapon' ? 'Angriff' : 'Leben'}</div>
     <div class="item-actions">
-      ${equipped ? (it.level < MAX_ITEM_LEVEL ? `<button class="btn small" data-up="${it.uid}" ${S().coins < cost ? 'disabled' : ''}>⬆ ${fmt(cost)}🪙</button>` : '<small style="color:var(--gold)">MAX</small>') : `<button class="btn small green" data-equip="${it.uid}">Anlegen</button><button class="btn small gray" data-scrap="${it.uid}">♻</button>`}
+      ${equipped ? (it.level < MAX_ITEM_LEVEL ? `<button class="btn small" data-up="${it.uid}" ${S().coins < cost ? 'disabled' : ''}>${ic('up')} ${fmt(cost)}</button>` : '<small style="color:var(--gold)">MAX</small>') : `<button class="btn small green" data-equip="${it.uid}">Anlegen</button><button class="btn small gray" data-scrap="${it.uid}">${ic('scrap')}</button>`}
     </div></div>`;
 }
 
@@ -654,7 +764,7 @@ export function showChests() {
     shop.innerHTML = Object.entries(CHESTS).map(([k, c]) => {
       const own = S().chests[k];
       const odds = c.odds.map((o, i) => o ? `${RARITIES[i].name} ${Math.round(o * 100)}%` : '').filter(Boolean).join(' · ');
-      const cost = c.cost.coins ? `🪙 ${fmt(c.cost.coins)}` : `💎 ${fmt(c.cost.gems)}`;
+      const cost = c.cost.coins ? `${ic('coin')} ${fmt(c.cost.coins)}` : `${ic('gem')} ${fmt(c.cost.gems)}`;
       const afford = c.cost.coins ? S().coins >= c.cost.coins : S().gems >= c.cost.gems;
       return `<div class="chest-card panel" style="--cc:${c.color}" data-k="${k}"><h3>${esc(c.name)}</h3><div class="own">Im Besitz: <b>${own}</b> · ${c.items} Teil${c.items > 1 ? 'e' : ''}</div><div class="odds">${odds}</div>
         ${own ? `<button class="btn green open">Öffnen!</button>` : ''}<button class="btn small ${afford ? '' : ''} buy" ${afford ? '' : 'disabled'}>Kaufen <span class="cost">${cost}</span></button></div>`;
@@ -710,13 +820,13 @@ export function showChests() {
       let html;
       if (l.kind === 'item') {
         const R_ = RARITIES[l.item.rarity];
-        html = `<div class="loot-card ${R_.id}" style="--rc:${R_.color}"><img src="${portrait(l.item.heroId)}" width="64" height="64" alt=""><div class="lc-r">${R_.name}</div><div class="lc-n">${esc(itemName(l.item))}</div><div class="lc-s">${l.item.slot === 'weapon' ? '⚔️ +' : '🛡️ +'}${Math.round(R_.bonus * 100)}% · ${esc(HEROES[l.item.heroId].name)}</div>${l.equipped ? '<div class="lc-new">Automatisch angelegt!</div>' : ''}</div>`;
+        html = `<div class="loot-card ${R_.id}" style="--rc:${R_.color}"><img src="${portrait(l.item.heroId)}" width="64" height="64" alt=""><div class="lc-r">${R_.name}</div><div class="lc-n">${esc(itemName(l.item))}</div><div class="lc-s">${l.item.slot === 'weapon' ? ic('swords') + ' +' : ic('shield') + ' +'}${Math.round(R_.bonus * 100)}% · ${esc(HEROES[l.item.heroId].name)}</div>${l.equipped ? '<div class="lc-new">Automatisch angelegt!</div>' : ''}</div>`;
         sfx(l.item.rarity >= 2 ? 'gem' : 'coin');
       } else if (l.kind === 'coins') {
-        html = `<div class="loot-card" style="--rc:#ffc83d"><div class="lc-ic">🪙</div><div class="lc-n">${fmt(l.amount)}</div><div class="lc-s">Münzen</div></div>`;
+        html = `<div class="loot-card" style="--rc:#ffc83d"><div class="lc-ic">${ic('coin')}</div><div class="lc-n">${fmt(l.amount)}</div><div class="lc-s">Münzen</div></div>`;
         sfx('coin');
       } else {
-        html = `<div class="loot-card" style="--rc:#e64bd0"><div class="lc-ic">💎</div><div class="lc-n">${fmt(l.amount)}</div><div class="lc-s">Juwelen</div></div>`;
+        html = `<div class="loot-card" style="--rc:#e64bd0"><div class="lc-ic">${ic('gem')}</div><div class="lc-n">${fmt(l.amount)}</div><div class="lc-s">Juwelen</div></div>`;
         sfx('gem');
       }
       cards.insertAdjacentHTML('beforeend', html);
@@ -759,19 +869,19 @@ export function showArena() {
   const opps = opponents();
   root.insertAdjacentHTML('beforeend', `
     <div class="league panel" style="--lc:${L.color}">
-      <div class="shield">${L.icon}</div>
-      <div><h2>${esc(L.name)}</h2><div>🏆 ${fmt(A.trophies)}${N ? ` / ${fmt(N.min)} für ${esc(N.name)}` : ' · Höchste Liga!'}</div><div class="prog"><div style="width:${prog * 100}%"></div></div><small style="color:var(--muted)">Siege ${A.wins} · Niederlagen ${A.losses}${A.streak > 1 ? ` · 🔥 ${A.streak}er-Serie` : ''}</small></div>
+      <div class="shield">${ic(L.icon)}</div>
+      <div><h2>${esc(L.name)}</h2><div>${ic('trophy')} ${fmt(A.trophies)}${N ? ` / ${fmt(N.min)} für ${esc(N.name)}` : ' · Höchste Liga!'}</div><div class="prog"><div style="width:${prog * 100}%"></div></div><small style="color:var(--muted)">Siege ${A.wins} · Niederlagen ${A.losses}${A.streak > 1 ? ` · ${ic('fire')} ${A.streak}er-Serie` : ''}</small></div>
     </div>
     <div class="opps">${opps.map((o, i) => `
       <div class="opp panel">
-        <div class="on">${esc(o.name)}</div><div class="ot">🏆 ${fmt(o.trophies)} · Stufe ${o.units[0].level}</div>
+        <div class="on">${esc(o.name)}</div><div class="ot">${ic('trophy')} ${fmt(o.trophies)} · Stufe ${o.units[0].level}</div>
         <div class="oteam">${o.units.map(u => `<img src="${portrait(u.id)}" alt="${esc(HEROES[u.id].name)}" title="${esc(HEROES[u.id].name)}">`).join('')}</div>
         <div class="opw ${['easy', '', 'hard'][i]}">Stärke ${fmt(o.power)} · ${['Leicht', 'Ebenbürtig', 'Schwer'][i]}</div>
-        <button class="btn ${['green', 'blue', 'red'][i]}" data-i="${i}">Kämpfen <span class="cost">+${o.win}🏆</span></button>
+        <button class="btn ${['green', 'blue', 'red'][i]}" data-i="${i}">Kämpfen <span class="cost">+${o.win}${ic('trophy')}</span></button>
       </div>`).join('')}</div>
     <div class="center" style="margin-top:14px">
-      <button class="btn small gray refresh">🔄 Neue Gegner</button>
-      <button class="btn small purple duel">👥 Lokales Duell (2 Spieler)</button>
+      <button class="btn small gray refresh">${ic('reload')} Neue Gegner</button>
+      <button class="btn small purple duel">${ic('duo')} Lokales Duell (2 Spieler)</button>
     </div>
     <p style="color:var(--muted);font-size:13px;text-align:center;max-width:620px">Arena-Kämpfe: Dein Trupp gegen die Trupps anderer Clanker-Bosse, gesteuert von der KI. Mit „Lokales Duell“ spielt ihr zu zweit an einem Gerät.</p>`);
   root.querySelectorAll('.opp .btn').forEach(b => b.onclick = () => { sfx('select'); showTeamSelect({ opponent: opps[+b.dataset.i] }); });
@@ -779,7 +889,7 @@ export function showArena() {
     if (S().coins < 20) { sfx('error'); toastMsg('Neue Gegner kosten 20 Münzen.'); return; }
     S().coins -= 20; A.seed = (A.seed ?? 1) + 7; G.save(); sfx('click'); showArena();
   };
-  root.querySelector('.refresh').insertAdjacentHTML('beforeend', ' <span class="cost">🪙 20</span>');
+  root.querySelector('.refresh').insertAdjacentHTML('beforeend', ` <span class="cost">${ic('coin')} 20</span>`);
   root.querySelector('.duel').onclick = () => { sfx('select'); showTeamSelect({ duel: { p: 1 } }); };
   UI().appendChild(root);
 }
@@ -789,7 +899,7 @@ export function showArena() {
 export function showDaily() {
   const idx = G.dailyIndex();
   const avail = G.dailyAvailable();
-  const icon = r => (r.coins ? '🪙' : r.gems ? '💎' : '🎁');
+  const icon = r => ic(r.coins ? 'coin' : r.gems ? 'gem' : 'chest');
   const label = r => (r.coins ? fmt(r.coins) : r.gems ? fmt(r.gems) : CHESTS[r.chest].name);
   const m = modal(`
     <h2>Täglicher Bonus</h2>
@@ -809,21 +919,47 @@ export function showDaily() {
   };
 }
 
+export function showMissions() {
+  const M = G.missions();
+  const m = modal('', 'panel');
+  const render = () => {
+    m.box.innerHTML = `
+      <h2>Tägliche Missionen</h2>
+      <div class="sub">Schaffst du alle drei, gibt es eine Holzkiste dazu. Morgen kommen neue.</div>
+      ${M.list.map((x, i) => {
+        const d = G.MISSIONS[x.id];
+        const done = G.missionDone(x);
+        return `<div class="mission ${x.claimed ? 'claimed' : done ? 'done' : ''}"><span class="mi">${ic(d.icon)}</span><div class="mt"><b>${esc(d.text(d.goal))}</b><div class="xp-bar"><div style="width:${x.prog / d.goal * 100}%"></div></div><small>${x.prog} / ${d.goal}</small></div>${x.claimed ? `<span class="mr">${ic('check')}</span>` : `<button class="btn small ${done ? 'green' : 'gray'}" data-i="${i}" ${done ? '' : 'disabled'}>${d.reward.coins ? `${ic('coin')} ${d.reward.coins}` : `${ic('gem')} ${d.reward.gems}`}</button>`}</div>`;
+      }).join('')}
+      <div class="center" style="margin-top:14px"><button class="btn green close">Fertig</button></div>`;
+    m.box.querySelector('.close').onclick = () => { sfx('click'); m.close(); showHub(); };
+    m.box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
+      const res = G.claimMission(+b.dataset.i);
+      if (!res) return;
+      sfx(res.bonus ? 'legendary' : res.reward.gems ? 'gem' : 'coin');
+      if (res.bonus) toastMsg('Alle Missionen geschafft: +1 Holzkiste!');
+      render();
+    });
+  };
+  render();
+}
+
 export function showSettings() {
   const s = S().settings;
   const m = modal(`
     <h2>Optionen</h2>
     <div class="setting">Soundeffekte <button class="toggle ${s.sound ? 'on' : ''}" data-k="sound"></button></div>
     <div class="setting">Musik <button class="toggle ${s.music ? 'on' : ''}" data-k="music"></button></div>
+    <div class="setting"><span>Timing-Ring<br><small style="color:var(--muted)">Im richtigen Moment tippen</small></span> <button class="toggle ${s.timing ? 'on' : ''}" data-k="timing" aria-label="Timing-Ring"></button></div>
     <div class="setting">Grafik <div class="seg">${['low', 'medium', 'high'].map(q => `<button data-q="${q}" class="${R.quality === q ? 'on' : ''}">${{ low: 'Niedrig', medium: 'Mittel', high: 'Hoch' }[q]}</button>`).join('')}</div></div>
     <div class="setting">Spielername <input class="pname" maxlength="16" value="${esc(S().name)}" style="font:inherit;font-size:16px;padding:6px 10px;border-radius:10px;border:2px solid #120e22;width:160px"></div>
-    <div class="setting" style="border:0;color:var(--muted);font-size:14px">Statistik: ${S().stats.battles} Kämpfe · ${S().stats.wins} Siege · ${S().stats.sheep} Schafe verjagt</div>
+    <div class="setting" style="border:0;color:var(--muted);font-size:14px">Statistik: ${S().stats.battles} Kämpfe · ${S().stats.wins} Siege · ${S().stats.sheep} Schafe verjagt · ${S().stats.perfect} perfekte Treffer · beste Kombo ${S().stats.maxCombo}×</div>
     <div class="center" style="margin-top:12px"><button class="btn red small reset">Spielstand löschen</button><button class="btn green done">Fertig</button></div>`, 'panel');
   m.box.querySelectorAll('.toggle').forEach(t => t.onclick = () => {
     const k = t.dataset.k;
     s[k] = !s[k];
     t.classList.toggle('on', s[k]);
-    if (k === 'sound') setSound(s[k]); else setMusic(s[k]);
+    if (k === 'sound') setSound(s[k]); else if (k === 'music') setMusic(s[k]);
     G.save();
     sfx('click');
   });

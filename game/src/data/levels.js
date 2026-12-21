@@ -70,6 +70,8 @@ export const LEVELS = RAW.map((l, i) => {
     chapter,
     bg: CHAPTERS[chapter - 1].bg,
     enemyLevel: lvl,
+    // Die ersten Level sind sanft, danach zieht die Schwierigkeit an.
+    mul: { hp: 1 + Math.min(i, 12) * 0.025, atk: 1.05 + i * 0.05 },
     coins: 40 + i * 14 + (l.boss ? 120 : 0),
     xp: 40 + i * 12 + (l.boss ? 80 : 0),
     gems: l.boss ? 30 : 5,

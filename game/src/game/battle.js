@@ -7,6 +7,7 @@ import { mat, glow, sphere, cyl, cone, box, at, rot } from '../models/common.js'
 import { Actor } from './actor.js';
 import * as fx from '../engine/fx.js';
 import { sfx, playMusic } from '../engine/audio.js';
+import { S as save, track } from './state.js';
 import { wait, waitReal, tween, animate, Ease, rand, pick, clock } from '../engine/tween.js';
 
 // Rundenbasierter Kampf im Stil "links gegen rechts".
@@ -16,7 +17,7 @@ const TURBO_MAX = 100;
 let uidCounter = 1;
 
 export class Battle {
-  constructor({ stage, hud, mode = 'story', level = null, left, right = null, waves = null, enemyLevel = 1, controllers = { left: 'human', right: 'ai' }, names = {} }) {
+  constructor({ stage, hud, mode = 'story', level = null, left, right = null, waves = null, waveFn = null, onWave = null, enemyLevel = 1, controllers = { left: 'human', right: 'ai' }, names = {} }) {
     this.stage = stage;
     this.hud = hud;
     this.mode = mode;
@@ -24,6 +25,14 @@ export class Battle {
     this.leftDefs = left;
     this.rightDefs = right;
     this.waves = waves;
+    this.waveFn = waveFn; // Endlos-Modus: liefert die Gegner für Welle n (ab 0)
+    this.onWave = onWave;
+    this.wavesCleared = 0;
+    this.mods = {};
+    this.boosts = {};
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.bonusCoins = 0;
     this.enemyLevel = enemyLevel;
     this.controllers = controllers;
     this.names = names;
@@ -51,12 +60,13 @@ export class Battle {
     } else {
       rig = buildSheep(def.id);
       const e = ENEMIES[def.id];
-      const st = enemyStats(def.id, def.level);
+      const st = enemyStats(def.id, def.level, def.mul || this.level?.mul);
       base = { name: e.name, maxHp: st.hp, atk: st.atk, armor: e.armor || 0, crit: e.crit || 0.05, ai: e.ai, boss: !!e.boss };
     }
     const actor = new Actor(rig, side, this.stage.scene);
     this.stage.actors.push(actor);
     const u = {
+      mul: def.mul,
       uid: uidCounter++, side, kind: def.kind, id: def.id, level: def.level,
       ...base, hp: base.maxHp, shield: 0,
       st: { stun: 0, burn: 0, burnDmg: 0, mark: 0, taunt: 0, atkUp: 0, dodge: 0, spikes: 0, fuse: 0 },
@@ -76,11 +86,12 @@ export class Battle {
     const list = this.units.filter(u => u.side === side && (u.alive || u.kind === 'robot'));
     const dir = side === 'left' ? -1 : 1;
     const k = this.stage.compact ? 0.62 : 1;
-    let x = 2.0 * k;
+    let x = 1.5 * k;
     list.forEach((u, i) => {
-      const w = 1.75 * u.actor.scale * k;
+      const w = 1.95 * u.actor.scale * k;
       x += w / 2;
-      const z = i % 2 === 0 ? 0.35 : -0.55;
+      // Gestaffelt aufstellen, damit man von schräg oben alle gut sieht und antippen kann.
+      const z = u.boss ? 0 : list.length === 1 ? 0 : i % 2 === 0 ? -1.15 : 1.15;
       u.slotX = dir * x;
       u.slotZ = z;
       x += w / 2;
@@ -103,21 +114,59 @@ export class Battle {
     left.forEach(u => u.actor.home.set(u.slotX, 0, u.slotZ));
 
     const waveDefs = this.waves || [this.rightDefs];
-    for (this.waveIndex = 0; this.waveIndex < waveDefs.length; this.waveIndex++) {
-      if (this.waveIndex > 0) {
+    for (this.waveIndex = 0; this.waveFn || this.waveIndex < waveDefs.length; this.waveIndex++) {
+      this.lastWave = !this.waveFn && this.waveIndex === waveDefs.length - 1;
+      this.killcamDone = false;
+      if (this.waveFn) {
+        this.hud.waveLabel(this.waveIndex + 1, Infinity);
+        this.purgeDead();
+        if (this.waveIndex > 0) await this.heroesReposition();
+        const boss = (this.waveIndex + 1) % 5 === 0;
+        this.hud.banner(boss ? 'BOSS-WELLE!' : `Welle ${this.waveIndex + 1}`, '', 1.1, boss ? 'right' : 'left');
+        playMusic(boss ? 'boss' : 'battle');
+        for (const u of this.side('left')) if (this.mods.shieldWave) this.addShield(u, u.maxHp * this.mods.shieldWave);
+        if (this.mods.turboWave) this.addTurbo('left', this.mods.turboWave);
+      } else if (this.waveIndex > 0) {
         // Kleine Verschnaufpause zwischen den Wellen.
         await wait(0.3);
         this.hud.banner(`Welle ${this.waveIndex + 1}/${waveDefs.length}`, '', 1.1);
         await this.heroesReposition();
       } else if (waveDefs.length > 1) this.hud.waveLabel(1, waveDefs.length);
-      await this.spawnWave(waveDefs[this.waveIndex]);
-      this.hud.waveLabel(this.waveIndex + 1, waveDefs.length);
+      await this.spawnWave(this.waveFn ? this.waveFn(this.waveIndex) : waveDefs[this.waveIndex]);
+      if (!this.waveFn) this.hud.waveLabel(this.waveIndex + 1, waveDefs.length);
       const storyWave = this.level?.boss ? waveDefs.length - 1 : 0;
       if (this.level?.before && this.waveIndex === storyWave) await this.story(this.level.before);
       const res = await this.fightWave();
       if (res === 'lose' || res === 'fled') return this.finish(false);
+      if (this.waveFn) {
+        this.wavesCleared = this.waveIndex + 1;
+        sfx('levelUp');
+        for (const u of this.side('left')) this.heal(u, u.maxHp * 0.12);
+        await waitReal(0.7);
+        await this.onWave?.(this.wavesCleared, this);
+        this.hud.refreshStatus?.();
+        if (this.fled) return this.finish(false);
+      }
     }
     return this.finish(true);
+  }
+
+  // Besiegte Gegner aus Szene und Liste entfernen (wichtig im Endlos-Modus).
+  purgeDead() {
+    const gone = this.units.filter(u => u.side === 'right' && !u.alive);
+    for (const u of gone) { u.actor.dispose(); this.hud.removeUnit?.(u); }
+    this.units = this.units.filter(u => !gone.includes(u));
+    this.stage.actors = this.stage.actors.filter(a => !gone.some(u => u.actor === a));
+  }
+
+  async reviveOne(frac) {
+    const u = this.units.find(x => x.side === 'left' && !x.alive);
+    if (!u) return;
+    u.alive = true;
+    u.hp = Math.round(u.maxHp * frac);
+    fx.healBurst(u.actor.point(0.5));
+    sfx('heal');
+    await u.actor.revive();
   }
 
   async heroesReposition() {
@@ -181,6 +230,7 @@ export class Battle {
   }
 
   checkEnd() {
+    if (this.fled) return 'fled';
     if (!this.side('left').length) return 'lose';
     if (!this.side('right').length) return 'win';
     return null;
@@ -337,8 +387,9 @@ export class Battle {
         this.addTurbo(src.side, 12);
       }
     } catch (e) { console.error(e); }
-    this.busy = false;
+    this.endCam();
     await this.cleanupDead();
+    this.busy = false;
     this.hud.refreshStatus?.();
     if (this.inputSide) {
       this.refreshRings();
@@ -380,6 +431,7 @@ export class Battle {
       } else {
         await this.sheepAct(u);
       }
+      this.endCam();
       await this.cleanupDead();
       await wait(0.12);
     }
@@ -387,6 +439,9 @@ export class Battle {
 
   pickTarget(u, prefer = 'random') {
     let foes = this.foes(u);
+    if (!foes.length) return undefined;
+    // Bereits tödlich Getroffene nicht noch einmal anvisieren.
+    if (foes.some(f => f.hp > 0)) foes = foes.filter(f => f.hp > 0);
     const taunt = foes.find(f => f.st.taunt > 0);
     if (taunt) return taunt;
     if (prefer === 'low') return foes.reduce((a, b) => (b.hp < a.hp ? b : a));
@@ -410,9 +465,84 @@ export class Battle {
     return { kind: 'attack', target: this.pickTarget(u, u.id === 'vex' ? 'low' : 'random') };
   }
 
+  // ------------------------------------------------------------ Timing & Kombo
+
+  isHuman(side) { return this.controllers[side] === 'human' && !this.auto[side]; }
+
+  // Startet den Timing-Ring für einen Angriff. Liefert { w, p }:
+  // w = Ausholzeit, damit der Schlag genau auf den Ring trifft (null = kein Ring),
+  // p = Promise mit dem Ergebnis { kind: 'atk'|'def', grade } oder null.
+  timing(src, tgt, dur = 0.62) {
+    const kind = this.isHuman(src.side) ? 'atk' : this.mode !== 'duel' && this.isHuman(tgt.side) ? 'def' : null;
+    if (!kind) return { w: null, p: Promise.resolve(null) };
+    if (!save.settings.timing) return { w: null, p: Promise.resolve({ kind, grade: 'good', silent: true }) };
+    // Die ersten Male langsamer und mit Erklärung.
+    const seenKey = kind === 'atk' ? 'timingAtk' : 'timingDef';
+    const n = save.seen[seenKey] || 0;
+    if (n < 4) {
+      save.seen[seenKey] = n + 1;
+      dur = Math.max(dur, 1.0);
+      this.hud.hint(kind === 'atk' ? 'Tippe, wenn sich der Ring schließt: mehr Schaden!' : 'Tippe, wenn sich der Ring schließt: Block!');
+    }
+    const p = this.hud.ring(tgt, kind, dur, 1 + (this.mods.window || 0)).then(grade => {
+      this.graded(kind, grade, tgt);
+      return { kind, grade };
+    });
+    return { w: dur * fx.baseSpeed.v - 0.1, p };
+  }
+
+  graded(kind, grade, tgt) {
+    if (grade === 'perfect') {
+      save.stats.perfect = (save.stats.perfect || 0) + 1;
+      track(kind === 'atk' ? 'perfect' : 'block');
+      sfx(kind === 'atk' ? 'perfect' : 'block');
+      if (kind === 'def') {
+        fx.flashBurst(tgt.actor.point(0.55, 0.5), 0x8fd8ff, 3);
+        this.addTurbo(tgt.side, 8);
+      }
+    } else if (grade === 'good') sfx('good');
+    if (grade === 'perfect' || grade === 'good') this.addCombo();
+    else if (kind === 'atk') this.breakCombo();
+  }
+
+  addCombo() {
+    this.combo++;
+    if (this.combo > this.maxCombo) {
+      this.maxCombo = this.combo;
+      track('combo', this.combo);
+      save.stats.maxCombo = Math.max(save.stats.maxCombo || 0, this.combo);
+    }
+    const shout = { 5: 'Läuft!', 10: 'Unaufhaltsam!', 15: 'Vollgas!', 25: 'Legendär!' }[this.combo];
+    if (shout) {
+      sfx('combo');
+      this.hud.shout(shout);
+      if (this.inputSide || this.controllers.left === 'human') this.addTurbo(this.inputSide || 'left', 12);
+    }
+    this.hud.showCombo(this.combo, this.comboBonus());
+  }
+
+  breakCombo() {
+    this.combo = 0;
+    this.hud.showCombo(0, 0);
+  }
+
+  comboBonus() { return Math.min(this.combo, 15) * 0.02 * (1 + (this.mods.combo || 0)); }
+
+  endCam() { if (!this.killcam) this.stage.unfocus(0.35); }
+
+  // Letzter Gegner fällt: Zeitlupe und Kamera ganz nah ran.
+  checkKillcam(tgt) {
+    if (this.killcamDone || tgt.side !== 'right' || tgt.hp > 0) return;
+    if (!(this.lastWave || tgt.boss)) return;
+    if (this.side('right').some(u => u.hp > 0)) return;
+    this.killcamDone = this.killcam = true;
+    this.stage.focus(tgt.actor.point(0.6), 0.5, 0.25);
+    fx.slowMo(0.22, 0.9).then(() => { this.killcam = false; this.stage.unfocus(0.5); });
+  }
+
   // ------------------------------------------------------------ Schaden & Heilung
 
-  async dealDamage(src, tgt, mult, { crit = src.crit, melee = false, big = false, silent = false, noTurbo = false } = {}) {
+  async dealDamage(src, tgt, mult, { crit = src.crit, melee = false, big = false, silent = false, noTurbo = false, q = null, chain = false } = {}) {
     if (!tgt.alive) return 0;
     if (tgt.st.dodge > 0) {
       tgt.st.dodge = 0;
@@ -424,7 +554,12 @@ export class Battle {
     let dmg = src.atk * mult * rand(0.9, 1.1);
     if (src.st.atkUp > 0) dmg *= 1.4;
     if (tgt.st.mark > 0) dmg *= 1.35;
-    const isCrit = Math.random() < crit;
+    const mods = src.side === 'left' ? this.mods : {};
+    if (this.ultSrc === src) dmg *= this.ultPower;
+    if (q?.kind === 'atk') dmg *= { perfect: 1.45, good: 1.15 }[q.grade] ?? 0.95;
+    if (q?.kind === 'def') dmg *= { perfect: 0.35, good: 0.7 }[q.grade] ?? 1;
+    if (this.isHuman(src.side)) dmg *= 1 + this.comboBonus();
+    const isCrit = !chain && Math.random() < crit + (mods.crit || 0);
     if (isCrit) dmg *= 1.6;
     dmg *= 1 - (tgt.armor || 0);
     dmg = Math.max(1, Math.round(dmg));
@@ -436,6 +571,16 @@ export class Battle {
     }
     const rest = dmg - absorbed;
     tgt.hp = Math.max(0, tgt.hp - rest);
+    if (mods.execute && !tgt.boss && tgt.hp > 0 && tgt.hp / tgt.maxHp < mods.execute) {
+      tgt.hp = 0;
+      fx.floatText(tgt.actor.point(1.35), 'GESCHOREN!', 'crit-label');
+    }
+    if (mods.burn && !chain && tgt.hp > 0) { tgt.st.burn = 2; tgt.st.burnDmg = Math.max(tgt.st.burnDmg, src.atk * mods.burn); }
+    if (mods.leech && rest > 0 && src.alive) src.hp = Math.min(src.maxHp, src.hp + Math.round(rest * mods.leech));
+    if (mods.splash && !chain && this.ultSrc !== src) {
+      for (const o of this.foes(src)) if (o !== tgt) this.dealDamage(src, o, mult * mods.splash, { chain: true, noTurbo: true });
+    }
+    this.checkKillcam(tgt);
     this.stats.damage += src.side === 'left' ? dmg : 0;
     if (!noTurbo) this.addTurbo(tgt.side, 5);
     const p = tgt.actor.point(0.55);
@@ -459,12 +604,14 @@ export class Battle {
     }
     tgt.actor.hurt(big || isCrit);
     // Stachelpanzer
-    if (melee && tgt.st.spikes > 0 && src.alive) {
-      const back = Math.round(dmg * 0.6);
+    const thorns = (tgt.st.spikes > 0 ? 0.6 : 0) + (tgt.side === 'left' ? this.mods.thorns || 0 : 0);
+    if (melee && thorns > 0 && src.alive) {
+      const back = Math.round(dmg * thorns);
       src.hp = Math.max(0, src.hp - back);
       fx.floatText(src.actor.point(1.0), `-${back}`, 'dmg');
       fx.sparks(src.actor.point(0.6), 0xb0ffb0, 10, 4);
       src.actor.hurt(false);
+      this.checkKillcam(src);
     }
     this.hud.refreshStatus?.();
     return rest;
@@ -506,7 +653,14 @@ export class Battle {
       u.alive = false;
       u.st = { stun: 0, burn: 0, burnDmg: 0, mark: 0, taunt: 0, atkUp: 0, dodge: 0, spikes: 0, fuse: 0 };
       u.shield = 0;
-      if (u.side === 'right' && u.kind === 'sheep') this.stats.kills++;
+      if (u.side === 'right' && u.kind === 'sheep') { this.stats.kills++; track('sheep'); }
+      if (u.id === 'gold') {
+        const c = 50 + u.level * 10;
+        this.bonusCoins += c;
+        sfx('coin'); sfx('gem');
+        fx.coinBurst(u.actor.point(0.5));
+        fx.floatText(u.actor.point(1.4), `+${c} Münzen`, 'gold');
+      }
       this.addTurbo(this.other(u.side), 10);
     }
     this.hud.refreshStatus?.();
@@ -520,9 +674,10 @@ export class Battle {
     return { x: tgt.actor.group.position.x - src.actor.dir * gap, z: tgt.actor.group.position.z + 0.05 };
   }
 
-  async meleeRun(src, tgt) {
+  async meleeRun(src, tgt, dur = null) {
     const spot = this.meleeSpot(src, tgt);
-    await src.actor.walkTo(spot.x, spot.z, null, { run: true });
+    this.stage.focus(tgt.actor.point(0.5), 0.16, 0.5);
+    await src.actor.walkTo(spot.x, spot.z, dur, { run: true });
   }
 
   muzzle(src) {
@@ -540,11 +695,12 @@ export class Battle {
     switch (src.id) {
       case 'borin': {
         await this.meleeRun(src, tgt);
-        const swing = a.swing('R', 0.22, 0.09);
-        await swing;
-        await this.dealDamage(src, tgt, 1.0, { melee: true, big: true });
+        const t = this.timing(src, tgt);
+        await a.swing('R', t.w ?? 0.22, 0.1);
+        const q = await t.p;
+        await this.dealDamage(src, tgt, 1.0, { melee: true, big: true, q });
         fx.dustRing(tgt.actor.group.position, 12, 3);
-        if (tgt.alive && Math.random() < 0.25) this.stun(tgt);
+        if (tgt.hp > 0 && !blocked(q) && Math.random() < 0.25) this.stun(tgt);
         await wait(0.2);
         await a.goHome();
         break;
@@ -553,9 +709,10 @@ export class Battle {
         await this.meleeRun(src, tgt);
         for (let i = 0; i < 3; i++) {
           const arm = i % 2 ? 'L' : 'R';
-          await a.swing(arm, 0.08, 0.06);
-          if (!tgt.alive) break;
-          await this.dealDamage(src, tgt, i === 2 ? 0.55 : 0.4, { melee: true, big: i === 2 });
+          if (!tgt.alive || tgt.hp <= 0) break;
+          const t = this.timing(src, tgt, i === 2 ? 0.55 : 0.42);
+          await a.swing(arm, t.w ?? 0.08, t.w ? 0.1 : 0.06);
+          await this.dealDamage(src, tgt, i === 2 ? 0.55 : 0.4, { melee: true, big: i === 2, q: await t.p });
           a.lower(arm, 0.1);
           await wait(0.05);
         }
@@ -564,14 +721,16 @@ export class Battle {
         break;
       }
       case 'lyra': {
-        await a.aim('R', 0.2);
+        const t = this.timing(src, tgt);
+        await a.aim('R', t.w ? t.w + 0.1 : 0.2);
+        const q = await t.p;
         sfx('laser');
         const from = this.muzzle(src);
         const to = tgt.actor.point(0.55);
         fx.flashBurst(from, 0x6ffff0, 1.2);
         fx.beam(from, to, 0x5ff6e6, 0.14, 0.35);
         await wait(0.08);
-        await this.dealDamage(src, tgt, 0.9);
+        await this.dealDamage(src, tgt, 0.9, { q });
         fx.magicBurst(to, 0x6ffff0, 10);
         await wait(0.25);
         await a.lower('R');
@@ -582,19 +741,23 @@ export class Battle {
         sfx('throw');
         const bomb = makeBomb(0.22);
         const to = tgt.actor.point(0.4);
-        await fx.projectile(bomb, this.muzzle(src), to, { dur: 0.55, arc: 2.6, spin: 8, trailFn: p => fx.trail(p, 0xffb22a, 0.15, 0.25) });
+        const t = this.timing(src, tgt, 0.7);
+        await fx.projectile(bomb, this.muzzle(src), to, { dur: t.w ? t.w + 0.1 : 0.55, arc: 2.6, spin: 8, trailFn: p => fx.trail(p, 0xffb22a, 0.15, 0.25) });
+        const q = await t.p;
         sfx('boom');
         fx.explosion(to, 0.8);
         fx.shake(0.35);
-        await this.dealDamage(src, tgt, 0.8, { big: true });
-        for (const o of this.foes(src)) if (o !== tgt) this.dealDamage(src, o, 0.4, { silent: false });
+        await this.dealDamage(src, tgt, 0.8, { big: true, q });
+        for (const o of this.foes(src)) if (o !== tgt) this.dealDamage(src, o, 0.4, { q, chain: true });
         await wait(0.3);
         a.lower('R');
         break;
       }
       case 'vex': {
+        const t = this.timing(src, tgt, 0.7);
         await a.aim('R', 0.25);
-        await wait(0.12);
+        await wait(t.w ? Math.max(0.05, t.w - 0.15) : 0.12);
+        const q = await t.p;
         sfx('shot');
         const from = this.muzzle(src);
         const to = tgt.actor.point(0.6);
@@ -603,7 +766,7 @@ export class Battle {
         a.group.position.x -= a.dir * 0.25;
         tween(a.group.position, { x: a.home.x }, 0.3, Ease.outQuad);
         const mult = tgt.st.mark > 0 ? 2.4 : 1.2;
-        await this.dealDamage(src, tgt, mult, { crit: 0.35 });
+        await this.dealDamage(src, tgt, mult, { crit: 0.35, q });
         await wait(0.25);
         await a.lower('R');
         break;
@@ -686,7 +849,11 @@ export class Battle {
     const H = HEROES[src.id];
     sfx('turbo');
     await this.stage.focus(a.point(0.5), 0.45, 0.3);
-    await this.hud.cutIn(src, H.ult.name);
+    const mash = this.isHuman(src.side) && save.settings.timing;
+    const [, taps] = await Promise.all([this.hud.cutIn(src, H.ult.name, mash ? 1.9 : 1.0), mash ? this.hud.mash(1.8) : 0]);
+    this.ultSrc = src;
+    this.ultPower = 1 + Math.min(taps, 12) / 12 * 0.4;
+    if (this.isHuman(src.side)) track('ult');
     const foes = this.foes(src);
     switch (src.id) {
       case 'borin': {
@@ -746,7 +913,7 @@ export class Battle {
         fx.screenFlash('#b6ffe6', 250, 0.45);
         fx.healBurst(a.point(0.6), 0x6dffb0);
         for (const al of this.allies(src)) {
-          this.heal(al, al.maxHp * 0.4);
+          this.heal(al, al.maxHp * 0.4 * this.ultPower);
           this.addShield(al, al.maxHp * 0.15);
           al.st.burn = 0; al.st.stun = 0; al.actor.stunned = false;
         }
@@ -798,7 +965,8 @@ export class Battle {
         break;
       }
     }
-    if (this.stage.focusState) await this.stage.unfocus(0.3);
+    this.ultSrc = null;
+    if (this.stage.focusState && !this.killcam) await this.stage.unfocus(0.3);
   }
 
   // ------------------------------------------------------------ Schaf-Aktionen
@@ -809,8 +977,9 @@ export class Battle {
       case 'melee': {
         const t = this.pickTarget(u);
         await this.meleeRun(u, t);
-        await a.swing();
-        await this.dealDamage(u, t, 1.0, { melee: true });
+        const tm = this.timing(u, t);
+        await a.swing('R', tm.w ?? 0.18, 0.1);
+        await this.dealDamage(u, t, 1.0, { melee: true, q: await tm.p });
         await wait(0.1);
         await a.goHome();
         break;
@@ -818,8 +987,9 @@ export class Battle {
       case 'charge': {
         const t = this.pickTarget(u, 'front');
         await a.swing();
-        await this.meleeRun(u, t);
-        await this.dealDamage(u, t, 1.25, { melee: true, big: true });
+        const tm = this.timing(u, t, 0.7);
+        await this.meleeRun(u, t, tm.w ? tm.w + 0.1 : null);
+        await this.dealDamage(u, t, 1.25, { melee: true, big: true, q: await tm.p });
         fx.dustRing(t.actor.group.position, 10, 3);
         await wait(0.1);
         await a.goHome();
@@ -830,25 +1000,29 @@ export class Battle {
         await a.swing();
         sfx('throw');
         const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 0), mat(0x8a8580, { rough: 0.9, flat: true }));
-        await fx.projectile(rock, a.point(0.6, 0.4), t.actor.point(0.6), { dur: 0.45, arc: 1.6, spin: 12 });
-        await this.dealDamage(u, t, 1.0);
+        const tm = this.timing(u, t, 0.7);
+        await fx.projectile(rock, a.point(0.6, 0.4), t.actor.point(0.6), { dur: tm.w ? tm.w + 0.1 : 0.45, arc: 1.6, spin: 12 });
+        await this.dealDamage(u, t, 1.0, { q: await tm.p });
         break;
       }
       case 'healer': {
         const hurt = this.allies(u).filter(x => x.hp / x.maxHp < 0.65).sort((x, y) => x.hp / x.maxHp - y.hp / y.maxHp)[0];
-        await a.swing();
         if (hurt) {
+          await a.swing();
           sfx('heal');
           fx.beam(a.point(0.9, 0.5), hurt.actor.point(0.6), 0xd36bff, 0.1, 0.35);
           await wait(0.1);
           this.heal(hurt, u.atk * 1.6);
         } else {
           const t = this.pickTarget(u);
+          const tm = this.timing(u, t);
+          await a.swing('R', tm.w ?? 0.18, 0.1);
+          const q = await tm.p;
           sfx('laser');
           fx.beam(a.point(0.9, 0.5), t.actor.point(0.6), 0xd36bff, 0.1, 0.3);
           fx.magicBurst(t.actor.point(0.6), 0xd36bff, 14);
-          await this.dealDamage(u, t, 0.6);
-          if (t.alive) { t.st.burn = 2; t.st.burnDmg = u.atk * 0.4; fx.floatText(t.actor.point(1.3), 'VERFLUCHT', 'status'); }
+          await this.dealDamage(u, t, 0.6, { q });
+          if (t.alive && !blocked(q)) { t.st.burn = 2; t.st.burnDmg = u.atk * 0.4; fx.floatText(t.actor.point(1.3), 'VERFLUCHT', 'status'); }
         }
         break;
       }
@@ -866,16 +1040,20 @@ export class Battle {
         const t = this.pickTarget(u);
         await this.meleeRun(u, t);
         a.flash(0xffffff, 1);
+        const tm = this.timing(u, t);
+        await a.squashTo(1.35, tm.w ? tm.w + 0.1 : 0.12);
+        const q = await tm.p;
         sfx('boom');
         fx.explosion(a.point(0.5), 1.3);
         fx.shake(0.6);
-        await this.dealDamage(u, t, 1.6, { big: true });
-        for (const o of this.foes(u)) if (o !== t) this.dealDamage(u, o, 0.5);
+        await this.dealDamage(u, t, 1.6, { big: true, q });
+        for (const o of this.foes(u)) if (o !== t) this.dealDamage(u, o, 0.5, { q });
         u.hp = 0;
         a.group.visible = false;
         u.alive = false;
         a.alive = false;
         this.stats.kills++;
+        track('sheep');
         break;
       }
       case 'assassin': {
@@ -888,8 +1066,9 @@ export class Battle {
         a.group.position.set(spot.x, 0, spot.z);
         a.group.visible = true;
         fx.smoke(a.point(0.4), 0x2c2a35, 10, 1, 0.7);
-        await a.swing();
-        await this.dealDamage(u, t, 1.0, { melee: true });
+        const tm = this.timing(u, t, 0.5);
+        await a.swing('R', tm.w ?? 0.18, 0.1);
+        await this.dealDamage(u, t, 1.0, { melee: true, q: await tm.p });
         await wait(0.15);
         fx.smoke(a.point(0.4), 0x2c2a35, 8, 1, 0.6);
         a.group.position.copy(a.home);
@@ -898,13 +1077,30 @@ export class Battle {
       }
       case 'freezer': {
         const t = this.pickTarget(u);
-        await a.swing();
+        const tm = this.timing(u, t);
+        await a.swing('R', tm.w ?? 0.18, 0.1);
+        const q = await tm.p;
         sfx('laser');
         fx.beam(a.point(0.7, 0.5), t.actor.point(0.55), 0x9fe8ff, 0.14, 0.35);
         await wait(0.1);
         fx.magicBurst(t.actor.point(0.6), 0xcff3ff, 16);
-        await this.dealDamage(u, t, 0.9);
-        if (t.alive && Math.random() < 0.35) this.stun(t);
+        await this.dealDamage(u, t, 0.9, { q });
+        if (t.alive && !blocked(q) && Math.random() < 0.35) this.stun(t);
+        break;
+      }
+      case 'runner': {
+        if (u.turns === 0) {
+          sfx('baa');
+          fx.floatText(a.point(1.3), 'MÄH-HAHA!', 'status');
+          await a.jump(0.9, 0.35);
+          break;
+        }
+        fx.floatText(a.point(1.3), 'TSCHÜSS!', 'status');
+        sfx('swoosh');
+        await a.walkTo(a.x + 10, a.group.position.z, 0.8, { run: true });
+        u.alive = false;
+        a.alive = false;
+        a.group.visible = false;
         break;
       }
       case 'boss_bock': await this.bossBock(u); break;
@@ -914,25 +1110,31 @@ export class Battle {
     u.turns++;
   }
 
+  // Mittleres Ziel: dort erscheint der Ring bei Flächenangriffen.
+  middle(u) { const f = this.foes(u); return f[Math.floor(f.length / 2)]; }
+
   async bossBock(u) {
     const a = u.actor;
     if (u.turns % 3 === 0) {
       // Stampfen: alle treffen.
       fx.floatText(a.point(1.1), 'STAMPFEN!', 'status');
-      await a.jump(2.2, 0.55);
+      const tm = this.timing(u, this.middle(u), 0.8);
+      await a.jump(2.2, tm.w ? Math.max(0.3, tm.w - 0.16) : 0.55);
+      const q = await tm.p;
       sfx('stomp');
       fx.shake(0.8);
       fx.dustRing(a.group.position, 34, 8);
       for (const t of this.foes(u)) {
-        this.dealDamage(u, t, 0.8, { big: true });
-        if (t.alive && Math.random() < 0.3) this.stun(t);
+        this.dealDamage(u, t, 0.8, { big: true, q });
+        if (t.alive && !blocked(q) && Math.random() < 0.3) this.stun(t);
       }
       await wait(0.5);
     } else {
       const t = this.pickTarget(u, 'front');
       await a.swing();
-      await this.meleeRun(u, t);
-      await this.dealDamage(u, t, 1.4, { melee: true, big: true });
+      const tm = this.timing(u, t, 0.7);
+      await this.meleeRun(u, t, tm.w ? tm.w + 0.1 : null);
+      await this.dealDamage(u, t, 1.4, { melee: true, big: true, q: await tm.p });
       fx.dustRing(t.actor.group.position, 14, 4);
       await wait(0.15);
       await a.goHome();
@@ -948,24 +1150,28 @@ export class Battle {
       sfx('baa');
       fx.magicBurst(a.point(0.9, 0.5), 0x8dff5a, 26);
       const add = this.side('right').length === 1 ? ['bombe', 'wolle'] : ['wolle'];
-      await this.spawnWave(add.map(id => ({ kind: 'sheep', id, level: this.enemyLevel })));
+      await this.spawnWave(add.map(id => ({ kind: 'sheep', id, level: this.enemyLevel, mul: u.mul })));
     } else if (pattern === 0) {
       fx.floatText(a.point(1.1), 'FLUCH!', 'status');
-      await a.swing();
+      const tm = this.timing(u, this.middle(u), 0.7);
+      await a.swing('R', tm.w ?? 0.18, 0.1);
+      const q = await tm.p;
       sfx('laser');
       fx.screenFlash('#3a1f5a', 250, 0.4);
       for (const t of this.foes(u)) {
         fx.magicBurst(t.actor.point(0.6), 0x8dff5a, 12);
-        this.dealDamage(u, t, 0.5);
-        if (t.alive) { t.st.burn = 2; t.st.burnDmg = u.atk * 0.35; }
+        this.dealDamage(u, t, 0.5, { q });
+        if (t.alive && !blocked(q)) { t.st.burn = 2; t.st.burnDmg = u.atk * 0.35; }
       }
       await wait(0.5);
     } else {
       const t = this.pickTarget(u, 'low');
-      await a.swing();
+      const tm = this.timing(u, t);
+      await a.swing('R', tm.w ?? 0.18, 0.1);
+      const q = await tm.p;
       sfx('laser');
       fx.beam(a.point(1.0, 0.5), t.actor.point(0.55), 0x8dff5a, 0.2, 0.4);
-      await this.dealDamage(u, t, 1.3, { big: true });
+      await this.dealDamage(u, t, 1.3, { big: true, q });
     }
   }
 
@@ -974,12 +1180,14 @@ export class Battle {
     const pattern = u.turns % 3;
     if (pattern === 0) {
       fx.floatText(a.point(1.1), 'LASER-WOLLE!', 'status');
-      await a.squashTo(0.9, 0.2);
+      const tm = this.timing(u, this.middle(u), 0.75);
+      await a.squashTo(0.85, tm.w ? tm.w + 0.1 : 0.2);
+      const q = await tm.p;
       sfx('laser');
       const from = this.muzzle(u);
       for (const t of this.foes(u)) {
         fx.beam(from, t.actor.point(0.55), 0xff3b3b, 0.18, 0.45);
-        this.dealDamage(u, t, 0.85);
+        this.dealDamage(u, t, 0.85, { q });
       }
       fx.shake(0.4);
       await a.squashTo(1, 0.2);
@@ -988,25 +1196,27 @@ export class Battle {
       fx.floatText(a.point(1.1), 'RAKETEN!', 'status');
       for (let i = 0; i < 3; i++) {
         const t = this.pickTarget(u);
-        if (!t) break;
+        if (!t || this.over) break;
         const r = makeRocket(0xff3b3b);
         const to = t.actor.point(0.45);
         sfx('rocket');
-        await fx.projectile(r, this.muzzle(u), to, { dur: 0.4, arc: 2.5, trailFn: p => { fx.trail(p, 0xff3b3b, 0.25, 0.25); fx.trail(p, 0x666666, 0.3, 0.5, 'puff'); } });
+        const tm = this.timing(u, t, 0.6);
+        await fx.projectile(r, this.muzzle(u), to, { dur: tm.w ? tm.w + 0.1 : 0.4, arc: 2.5, trailFn: p => { fx.trail(p, 0xff3b3b, 0.25, 0.25); fx.trail(p, 0x666666, 0.3, 0.5, 'puff'); } });
         fx.explosion(to, 0.6);
         sfx('boom');
-        await this.dealDamage(u, t, 0.7, { big: true });
+        await this.dealDamage(u, t, 0.7, { big: true, q: await tm.p });
         await this.cleanupDead();
       }
     } else {
       fx.floatText(a.point(1.1), 'REPARATUR!', 'status');
       sfx('shield');
-      this.heal(u, u.maxHp * 0.08);
-      this.addShield(u, u.maxHp * 0.12);
+      this.heal(u, u.maxHp * 0.04);
+      this.addShield(u, u.maxHp * 0.08);
       const t = this.pickTarget(u, 'front');
       await this.meleeRun(u, t);
-      await a.swing();
-      await this.dealDamage(u, t, 1.2, { melee: true, big: true });
+      const tm = this.timing(u, t);
+      await a.swing('R', tm.w ?? 0.18, 0.1);
+      await this.dealDamage(u, t, 1.2, { melee: true, big: true, q: await tm.p });
       await a.goHome();
     }
   }
@@ -1028,15 +1238,19 @@ export class Battle {
       this.side('right').forEach((u, i) => u.actor.celebrate?.(i * 0.12));
     }
     await waitReal(win ? 1.4 : 1.0);
-    return { win, stars, fled: this.fled, dead, rounds: this.round, kills: this.stats.kills, leftIds: this.units.filter(u => u.side === 'left').map(u => u.id), winner: win ? 'left' : 'right' };
+    return { win, stars, waves: this.wavesCleared, bonusCoins: this.bonusCoins, maxCombo: this.maxCombo, fled: this.fled, dead, rounds: this.round, kills: this.stats.kills, leftIds: this.units.filter(u => u.side === 'left').map(u => u.id), winner: win ? 'left' : 'right' };
   }
 
   flee() {
     this.fled = true;
     this.over = true;
-    this.endHumanTurn?.();
+    // Läuft gerade eine Aktion, beendet checkHumanDone() den Zug danach.
+    if (!this.busy) this.endHumanTurn?.();
   }
 }
+
+// Perfekt geblockt: keine Nebenwirkungen wie Betäubung oder Fluch.
+function blocked(q) { return q?.kind === 'def' && q.grade === 'perfect'; }
 
 // ---------------------------------------------------------------- Projektil-Modelle
 

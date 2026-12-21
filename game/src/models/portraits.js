@@ -35,10 +35,11 @@ export function makePortraits(heroIds, sheepIds = []) {
     scene.add(rim);
     rig.root.rotation.y = yaw;
     scene.add(rig.root);
-    const h = rig.height;
-    const lookY = h * look;
+    // Rahmen von oben messen, damit kein Kopf abgeschnitten wird.
+    const top = new THREE.Box3().setFromObject(rig.root).max.y;
+    const lookY = top + frameH * look;
     const dist = (frameH / 2) / Math.tan(THREE.MathUtils.degToRad(14));
-    cam.position.set(0, lookY + 0.15, dist);
+    cam.position.set(0, lookY, dist);
     cam.lookAt(0, lookY, 0);
     renderer.setClearColor(0x000000, 0);
     renderer.render(scene, cam);
@@ -47,11 +48,11 @@ export function makePortraits(heroIds, sheepIds = []) {
 
   for (const id of heroIds) {
     const rig = buildRobot(id);
-    shoot(id, rig, 0.45, rig.height * 0.72, 0.68);
+    shoot(id, rig, 0.45, rig.height * 0.85, -0.47);
   }
   for (const id of sheepIds) {
     const rig = buildSheep(id);
-    shoot('sheep:' + id, rig, -0.6, rig.height * 0.95, 0.55);
+    shoot('sheep:' + id, rig, -0.6, rig.height * 1.15, -0.49);
   }
   pm.dispose();
   renderer.dispose();

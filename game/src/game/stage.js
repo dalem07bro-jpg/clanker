@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { R, loadTexture } from '../engine/renderer.js';
-import { initFx, setParticleScale } from '../engine/fx.js';
-import { tween, Ease } from '../engine/tween.js';
+import { initFx, setParticleScale, shakeOffset, ambient } from '../engine/fx.js';
+import { wait } from '../engine/tween.js';
 
 // 3D-Bühne mit gemaltem Hintergrund. Seitenansicht: Helden links, Gegner rechts.
 
@@ -13,14 +13,18 @@ const BG = {
   village: { url: 'img/village.jpg', hemi: [0xffd9a8, 0x5a4a3a], sun: 0xffc98a, sunI: 2.4, ambient: 1.1, fog: 0xffc98a, ground: 0.8, rim: 0xffd27a },
 };
 
+const _near = new THREE.Vector3(), _look = new THREE.Vector3();
+
 export class Stage {
   constructor(bgName = 'meadow') {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
     this.halfWidth = 7.8;
     this.groundScreen = 0.78;
-    this.camY = 2.6;
+    this.camY = 5.4;
     this.focusState = null;
+    // Kamerafahrt: k nähert sich weich goal, point ist der Blickpunkt.
+    this.zoom = { k: 0, goal: 0, speed: 8, point: new THREE.Vector3(), cur: new THREE.Vector3() };
     this.bloom = 0.55;
     this.actors = [];
     this.updaters = new Set();
@@ -43,7 +47,7 @@ export class Stage {
     this.scene.add(this.rim);
 
     // Unsichtbarer Boden, der nur Schatten empfängt.
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 20), new THREE.ShadowMaterial({ opacity: 0.25 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 20), new THREE.ShadowMaterial({ opacity: 0.25, depthWrite: false }));
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.scene.add(ground);
@@ -87,6 +91,7 @@ export class Stage {
       tex.repeat.set(aspect / imgAspect, 1);
       tex.offset.set((1 - tex.repeat.x) / 2, 0);
     }
+    this.bgFit = { rx: tex.repeat.x, ry: tex.repeat.y, ox: tex.offset.x, oy: tex.offset.y };
   }
 
   resize(w, h) {
@@ -111,42 +116,56 @@ export class Stage {
     const depress = Math.atan(camY / dist);
     const pitch = depress - below;
     this.baseCam = { pos: new THREE.Vector3(0, camY, dist), look: new THREE.Vector3(0, camY - dist * Math.tan(pitch), 0) };
-    if (!this.focusState) this.applyCam(this.baseCam.pos, this.baseCam.look);
+    this.applyCam();
     this.camera.updateProjectionMatrix();
     this.fitBackground();
     setParticleScale(h * 0.5 / Math.tan(vfov / 2));
   }
 
-  applyCam(pos, look) {
-    this.camera.position.copy(pos);
-    this.camera.lookAt(look);
-    this.curLook = look.clone();
+  applyCam() {
+    const { k, cur } = this.zoom;
+    const cam = this.camera;
+    cam.position.copy(this.baseCam.pos).lerp(_near.set(cur.x, cur.y + 1.2, cur.z + 7), k);
+    cam.lookAt(_look.copy(this.baseCam.look).lerp(cur, k));
+    cam.position.add(shakeOffset);
+    // Hintergrund zoomt etwas schwächer mit, das gibt Tiefe.
+    const b = this.bgFit;
+    if (b && this.bgTex) {
+      const z = k * 0.4;
+      const px = THREE.MathUtils.clamp(0.5 + cur.x / 22, 0.1, 0.9);
+      this.bgTex.repeat.set(b.rx * (1 - z), b.ry * (1 - z));
+      this.bgTex.offset.set(b.ox + b.rx * z * px, b.oy + b.ry * z * 0.4);
+    }
   }
 
-  // Kamera fährt an einen Punkt heran (für Spezialangriffe).
-  async focus(point, amount = 0.45, dur = 0.35) {
-    const from = { p: this.camera.position.clone(), l: this.curLook.clone() };
-    const toP = this.baseCam.pos.clone().lerp(new THREE.Vector3(point.x, point.y + 1.2, point.z + 7), amount);
-    const toL = this.baseCam.look.clone().lerp(point, amount);
+  // Kamera fährt an einen Punkt heran.
+  focus(point, amount = 0.45, dur = 0.35) {
+    const z = this.zoom;
+    z.point.copy(point);
+    if (z.k < 0.02) z.cur.copy(point);
+    z.goal = amount;
+    z.speed = 3 / dur;
     this.focusState = true;
-    const k = { v: 0 };
-    await tween(k, { v: 1 }, dur, Ease.inOutCubic, () => {
-      this.applyCam(from.p.clone().lerp(toP, k.v), from.l.clone().lerp(toL, k.v));
-    });
+    return wait(dur);
   }
 
-  async unfocus(dur = 0.4) {
-    const from = { p: this.camera.position.clone(), l: this.curLook.clone() };
-    const k = { v: 0 };
-    await tween(k, { v: 1 }, dur, Ease.inOutCubic, () => {
-      this.applyCam(from.p.clone().lerp(this.baseCam.pos, k.v), from.l.clone().lerp(this.baseCam.look, k.v));
-    });
+  unfocus(dur = 0.4) {
+    this.zoom.goal = 0;
+    this.zoom.speed = 3 / dur;
     this.focusState = null;
+    return wait(dur);
   }
 
   onEnter() { initFx(this.scene); }
 
-  update(dt) {
+  update(dt, dtReal = dt) {
+    const z = this.zoom;
+    const f = 1 - Math.exp(-z.speed * dtReal);
+    z.k += (z.goal - z.k) * f;
+    if (z.goal === 0 && z.k < 0.001) z.k = 0;
+    z.cur.lerp(z.point, f);
+    this.applyCam();
+    if (R.quality !== 'low') ambient(this.bgName, dt);
     for (const a of this.actors) a.update(dt);
     for (const u of this.updaters) u(dt);
   }

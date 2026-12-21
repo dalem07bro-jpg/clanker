@@ -42,6 +42,7 @@ export const SHEEP_LOOKS = {
   bombe: { wool: 0xffe2e2, face: 0x5b3a3a, acc: 'bomb', size: 0.82 },
   ninja: { wool: 0x2c2a35, face: 0x15131b, acc: 'ninja' },
   eis: { wool: 0xcff3ff, face: 0x2f4a5b, acc: 'crystal' },
+  gold: { wool: 0xffc22e, face: 0x6b4312, acc: 'crown', size: 0.95 },
   boss_bock: { wool: 0xe9e1d2, face: 0x2a2530, acc: 'horns_big', size: 1.75 },
   boss_hexe: { wool: 0x8b5fd6, face: 0x2b1f44, acc: 'witch', size: 1.6 },
   boss_baron: { wool: 0xfff6dc, face: 0x2a2530, acc: 'mecha', size: 1.45 },
@@ -126,6 +127,12 @@ export function buildSheep(type) {
         const horn = at(rot(torus(0.16, 0.06, mat(0xc9b28a, { rough: 0.6, metal: 0.05 }), Math.PI * 1.5), 0, sx * Math.PI / 2, 0), sx * 0.34, 0.08, -0.05);
         head.add(horn);
       }
+      break;
+    }
+    case 'crown': {
+      const goldM = mat(0xffe27a, { metal: 0.9, rough: 0.15, emissive: 0x8a5a00, ei: 0.5 });
+      head.add(at(cyl(0.2, 0.18, 0.1, goldM, 0.015), 0, 0.42, 0));
+      for (let i = 0; i < 5; i++) head.add(at(cone(0.055, 0.17, goldM, 0.012), Math.cos(i * 1.256) * 0.16, 0.53, Math.sin(i * 1.256) * 0.16));
       break;
     }
     case 'horns_big': {

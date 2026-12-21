@@ -175,7 +175,7 @@ export function smoke(pos, color = 0x55505a, n = 10, power = 1.5, size = 0.6) {
 }
 
 export function explosion(pos, scale = 1) {
-  flashBurst(pos, 0xfff1c2, 3.5 * scale);
+  flashBurst(pos, 0xfff1c2, 2.3 * scale);
   for (let i = 0; i < 26 * scale; i++) {
     const a = Math.random() * Math.PI * 2, s = rand(1, 6) * scale;
     emit('glow', { x: pos.x, y: pos.y, z: pos.z, vx: Math.cos(a) * s, vy: rand(1, 6) * scale, vz: Math.sin(a) * s * 0.4, grav: 6, drag: 2.5, color: i % 3 ? 0xff7a1a : 0xffd04a, intensity: 2, size: rand(0.4, 0.9) * scale, grow: 0.5, life: rand(0.35, 0.7) });
@@ -220,6 +220,26 @@ export function dustRing(pos, n = 20, power = 4, color = 0xc9b28a) {
 
 export function stunStars(pos) {
   for (let i = 0; i < 3; i++) emit('star', { x: pos.x + Math.cos(i * 2.1) * 0.35, y: pos.y, z: pos.z + Math.sin(i * 2.1) * 0.2, vy: 0.2, color: 0xffe14a, intensity: 2, size: 0.22, life: 0.5, fadeStart: 0.6 });
+}
+
+export function coinBurst(pos, n = 26) {
+  for (let i = 0; i < n; i++) {
+    emit('glow', { x: pos.x, y: pos.y, z: pos.z, vx: rand(-4, 4), vy: rand(4, 10), vz: rand(-1, 1), grav: 16, drag: 0.6, color: 0xffc02e, intensity: 1.8, size: rand(0.25, 0.42), life: rand(0.9, 1.5), fadeStart: 0.7, floor: true });
+  }
+}
+
+// Schwebeteilchen passend zur Umgebung (Pollen, Glühwürmchen, Funkenflug).
+const AMBIENT = {
+  meadow: { rate: 3, sys: 'puff', color: [0xfff7c8, 0xffffff, 0xffd0e4], size: [0.05, 0.12], vx: [0.3, 1], vy: [-0.15, 0.25], life: [5, 8] },
+  forest: { rate: 6, sys: 'glow', color: [0x6ffff0, 0xb6ff7a], size: [0.1, 0.22], vx: [-0.3, 0.3], vy: [-0.1, 0.35], life: [3, 6] },
+  fortress: { rate: 9, sys: 'glow', color: [0xff7a2a, 0xffb84a], size: [0.07, 0.17], vx: [0.2, 1.2], vy: [0.6, 1.6], life: [3, 5] },
+  arena: { rate: 5, sys: 'puff', color: [0xffd9a0, 0xffe9c8], size: [0.05, 0.11], vx: [-0.5, 0.5], vy: [0.05, 0.3], life: [4, 6] },
+  village: { rate: 4, sys: 'glow', color: [0xffb84a, 0xff8a3a], size: [0.06, 0.13], vx: [-0.2, 0.5], vy: [0.3, 0.9], life: [3, 5] },
+};
+export function ambient(kind, dt) {
+  const a = AMBIENT[kind];
+  if (!a || !scene || Math.random() > a.rate * dt) return;
+  emit(a.sys, { x: rand(-9, 9), y: rand(0, 4.5), z: rand(-3, 1.5), vx: rand(...a.vx), vy: rand(...a.vy), drag: 0, color: a.color[Math.floor(Math.random() * a.color.length)], intensity: a.sys === 'glow' ? 1.8 : 1, alpha: 0.8, size: rand(...a.size), life: rand(...a.life), fadeStart: 0.6 });
 }
 
 // ---------------------------------------------------------------- Projektile
@@ -278,15 +298,13 @@ export function shake(amount = 0.25) {
   shakeState.amt = Math.max(shakeState.amt, amount);
 }
 function updateShake(dt) {
-  const cam = R.stage?.camera;
-  if (!cam) return;
-  cam.position.sub(shakeState.offset);
   if (shakeState.amt > 0.001) {
     shakeState.offset.set(rand(-1, 1) * shakeState.amt, rand(-1, 1) * shakeState.amt, 0);
     shakeState.amt *= Math.pow(0.0015, dt);
   } else shakeState.offset.set(0, 0, 0);
-  cam.position.add(shakeState.offset);
 }
+// Wird von der Bühne auf die Kameraposition addiert.
+export const shakeOffset = shakeState.offset;
 
 export function hitStop(sec = 0.07) {
   clock.hitStop = Math.max(clock.hitStop, sec);

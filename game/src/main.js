@@ -1,5 +1,5 @@
 import './styles.css';
-import { initRenderer } from './engine/renderer.js';
+import { initRenderer, setQuality } from './engine/renderer.js';
 import { initAudio } from './engine/audio.js';
 import { load } from './game/state.js';
 import { makePortraits } from './models/portraits.js';
@@ -7,8 +7,11 @@ import { HERO_ORDER } from './data/heroes.js';
 import { ENEMIES } from './data/enemies.js';
 import * as screens from './ui/screens.js';
 import { LEVELS } from './data/levels.js';
+import * as G from './game/state.js';
+import { clock } from './engine/tween.js';
+import * as fx from './engine/fx.js';
 const { showTitle } = screens;
-if (import.meta.env.DEV) window.__dev = { screens, LEVELS };
+if (import.meta.env.DEV) window.__dev = { screens, LEVELS, G, clock, fx, setQuality };
 
 // Einstiegspunkt.
 const S = load();

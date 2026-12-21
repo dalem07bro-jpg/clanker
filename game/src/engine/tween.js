@@ -30,7 +30,9 @@ export const clock = {
   timeScale: 1,
   time: 0,
   hitStop: 0,
+  paused: false,
   tick(dtReal) {
+    if (this.paused) return 0;
     let dt = dtReal * this.timeScale;
     if (this.hitStop > 0) { this.hitStop -= dtReal; dt = 0; }
     this.time += dt;

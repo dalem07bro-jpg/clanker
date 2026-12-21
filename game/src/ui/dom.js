@@ -29,13 +29,17 @@ export function countUp(node, from, to, ms = 900) {
   });
 }
 
-export function modal(html, cls = '') {
+export function modal(html, cls = '', onClose = null) {
   const back = el('div', 'modal-back');
   const box = el('div', 'modal ' + cls, html);
   back.appendChild(box);
   document.getElementById('ui').appendChild(back);
   requestAnimationFrame(() => back.classList.add('show'));
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    onClose?.();
     back.classList.remove('show');
     setTimeout(() => back.remove(), 250);
   };
